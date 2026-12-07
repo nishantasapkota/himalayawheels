@@ -16,6 +16,11 @@ import { slugParamSchema } from "@/server/validators/catalog";
 
 export async function generateStaticParams() {
   const tours = await listTours();
+  if (tours.length === 0) {
+    // Cache Components requires at least one static variant to validate against;
+    // this never matches slugParamSchema, so it short-circuits to notFound() below.
+    return [{ slug: "__placeholder__" }];
+  }
   return tours.map((t) => ({ slug: t.slug }));
 }
 

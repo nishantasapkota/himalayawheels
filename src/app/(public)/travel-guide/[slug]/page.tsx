@@ -12,6 +12,11 @@ import { slugParamSchema } from "@/server/validators/catalog";
 
 export async function generateStaticParams() {
   const guides = await listPublishedGuides();
+  if (guides.length === 0) {
+    // Cache Components requires at least one static variant to validate against;
+    // this never matches slugParamSchema, so it short-circuits to notFound() below.
+    return [{ slug: "__placeholder__" }];
+  }
   return guides.map((g) => ({ slug: g.slug }));
 }
 
