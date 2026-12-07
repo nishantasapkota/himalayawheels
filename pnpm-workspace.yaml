@@ -1,0 +1,5 @@
+allowBuilds:
+  # esbuild downloads its platform binary in a postinstall script (used by drizzle-kit and tsx).
+  esbuild: true
+  sharp: false
+  unrs-resolver: false

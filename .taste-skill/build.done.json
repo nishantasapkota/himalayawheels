@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://localhost:3000/",
+ "root": null,
+ "kind": "service",
+ "category": "Private chauffeur-driven vehicles and overland tours in Nepal",
+ "primary": "Book a vehicle",
+ "rounds": 3,
+ "start": "2026-12-05T08:03:34.739Z",
+ "by": "gate.mjs --start"
+}

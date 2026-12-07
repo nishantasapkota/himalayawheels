@@ -1,0 +1,60 @@
+# Local development database only. Production uses a managed Postgres (Neon, Supabase, RDS...).
+# services:
+#   db:
+#     image: postgres:17-alpine
+#     restart: unless-stopped
+#     environment:
+#       POSTGRES_USER: himalaya
+#       POSTGRES_PASSWORD: himalaya
+#       POSTGRES_DB: himalaya_wheels
+#     ports:
+#       # Host port 5433 so it does not collide with a Homebrew Postgres on 5432.
+#       - "5433:5432"
+#     volumes:
+#       - pgdata:/var/lib/postgresql/data
+#     healthcheck:
+#       test: ["CMD-SHELL", "pg_isready -U himalaya -d himalaya_wheels"]
+#       interval: 5s
+#       timeout: 3s
+#       retries: 10
+
+# volumes:
+#   pgdata:
+
+
+#prod
+
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-appdb}
+      POSTGRES_USER: ${POSTGRES_USER:-appuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+    # Private VPS access only, not public internet access
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    # Persistent storage, scoped to this Compose project
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    networks:
+      - postgres_network
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d appdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  postgres_data:
+
+networks:
+  postgres_network:

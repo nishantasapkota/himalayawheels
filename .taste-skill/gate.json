@@ -1,0 +1,390 @@
+{
+ "start": "2026-12-05T08:03:34.739Z",
+ "round": 3,
+ "idle": 0,
+ "errors": 0,
+ "status": "open",
+ "history": [
+  {
+   "at": "2026-12-05T08:42:20.768Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 9,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-05T08:46:06.437Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 5,
+   "round": 2,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-05T08:57:44.238Z",
+   "mode": "manual",
+   "status": "open",
+   "fails": 2,
+   "round": 3,
+   "reused": false,
+   "stopHookActive": false
+  }
+ ],
+ "max": 3,
+ "marker": {
+  "page": null,
+  "url": "http://localhost:3000/",
+  "root": null,
+  "kind": "service",
+  "category": "Private chauffeur-driven vehicles and overland tours in Nepal",
+  "primary": "Book a vehicle",
+  "rounds": 3,
+  "start": "2026-12-05T08:03:34.739Z",
+  "by": "gate.mjs --start"
+ },
+ "manual": true,
+ "roundKey": "1a78fd17f47a0ba3:da39a3ee",
+ "roundFree": false,
+ "idleFree": false,
+ "blockKey": null,
+ "fp": "1a78fd17f47a0ba3",
+ "page": "http://localhost:3000/",
+ "found": {
+  "fails": [
+   {
+    "check": "edge-right",
+    "where": "#transfers figure.transfer-photo.span-6",
+    "msg": "ends at x 301.3; the right line is 366",
+    "fix": "end it on the .wrap right line",
+    "widths": [
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "edge-right"
+    ],
+    "wheres": [
+     "#transfers figure.transfer-photo.span-6"
+    ]
+   },
+   {
+    "check": "one-sided",
+    "where": "#transfers section.section \"Fixed-rate Nepal airport transfe\"",
+    "msg": "its visuals end at x 301.3, short of the right line 366",
+    "fix": "let the row reach both .wrap edges",
+    "widths": [
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "one-sided"
+    ],
+    "wheres": [
+     "#transfers section.section \"Fixed-rate Nepal airport transfe\""
+    ]
+   }
+  ],
+  "warns": [
+   {
+    "check": "scroll-reveal",
+    "where": "section#promise > div.wrap > p.mo-wh__text \"We do not rent self-drive cars in Nepal.\"",
+    "msg": "starts \"color\" (0.2 s) the moment it is scrolled into view (an IntersectionObserver) on span.mo-w:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
+    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "scroll-reveal",
+    "where": "section#how \"How a booking works in three steps Selec\"",
+    "msg": "starts \"color\" (0.3 s) the moment it is scrolled into view (an IntersectionObserver) on h3 (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
+    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "pinned",
+    "where": "section#how > div.wrap.mo-pc__grid \"How a booking works in three steps Selec\"",
+    "msg": "held on screen for 1 screen of scroll (position: sticky) while the page moves on (inside a dealt moment's section, [data-moment]: expected on every kind, two moments at most, house rule; its still is judged under reduced motion)",
+    "fix": "let the section scroll with the page",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "text-only",
+    "where": "section#faq \"Questions before you book\"",
+    "msg": "the section is only text: no picture, icon, mock or effect in it",
+    "fix": "give the section a visual: a photograph that fits, the real icons, or a UI fragment on a ground",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-headings",
+    "where": "div.wrap > div.faq.faq--two > div.faq__item:nth-of-type(3) > h3 \"Flight delays at Kathmandu airport\"",
+    "msg": "\"Flight delays at Kathmandu airport\" names no product, part, place or section (the one brand line a page may have)",
+    "fix": "name the thing in every heading: the product, a part, the place or a section noun",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "main#top > section.hero.hero--split / section#fleet",
+    "msg": "186px between these sections, -35% against the median 286px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#how / footer#contact",
+    "msg": "431px between these sections, +51% against the median 286px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(1) > a:nth-of-type(1) \"All 10 vehiclesSedans, 4WDs, vans, and m\"",
+    "msg": "\"All 10 vehiclesSedans, 4WDs, vans, and m\" goes to /vehicles, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(2) > a:nth-of-type(1) \"Airport transfersKTM, PKR, and BWA fixed\"",
+    "msg": "\"Airport transfersKTM, PKR, and BWA fixed\" goes to /airport-transfer, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(2) > a:nth-of-type(2) \"Multi-day overland toursPokhara, Chitwan\"",
+    "msg": "\"Multi-day overland toursPokhara, Chitwan\" goes to /tours, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(2) > a:nth-of-type(3) \"Nepal flight inquiryDomestic flights alo\"",
+    "msg": "\"Nepal flight inquiryDomestic flights alo\" goes to /flight-inquiry, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(3) > a:nth-of-type(1) \"Nepal travel guideRoad advice and KTM ar\"",
+    "msg": "\"Nepal travel guideRoad advice and KTM ar\" goes to /travel-guide, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(3) > a:nth-of-type(2) \"Cancellation termsFull refund 24h before\"",
+    "msg": "\"Cancellation termsFull refund 24h before\" goes to /cancellation-policy, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.nav__menu > div.wrap.grid > div.menu-col.span-4:nth-of-type(3) > a:nth-of-type(3) \"Contact dispatchFamily bookings from Aus\"",
+    "msg": "\"Contact dispatchFamily bookings from Aus\" goes to /contact, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.nav__link \"Account\"",
+    "msg": "\"Account\" goes to /account, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "photo-set",
+    "where": "div.wrap.mo-pc__grid > div.mo-pc__visuals.frame > figure.mo-pc__visual:nth-of-type(1) > img \"photo-f132312299-960.jpg\"",
+    "msg": "3 photographs in more than one look: saturation from 0.23 to 0.76; the odd one out is photo-f132312299-960.jpg",
+    "fix": "grade the photographs to one look (light, colour, warmth), or replace the odd one out",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "photo-credit",
+    "where": "(the page text)",
+    "msg": "1 library source (wikimedia): the page credits wikimedia; confirm each shows the client's own product, place or people",
+    "fix": "confirm the library photograph shows the client's own product, place or people; otherwise replace it",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-labels",
+    "where": "header.nav.nav--split > div.wrap.nav__bar > a.nav__logo \"Himalaya Wheels\"",
+    "msg": "\"Himalaya Wheels\" opens a section headed \"Private cars with drivers in Nepal\"",
+    "fix": "name each nav link after the heading of the section it opens",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-current",
+    "where": "header.nav.nav--split",
+    "msg": "the nav stays on screen with 4 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)",
+    "fix": "mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "action-repeat",
+    "where": "header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary:nth-of-type(2) \"book a vehicle\"",
+    "msg": "\"book a vehicle\" shows 2 times on the first screen at 1440px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "container-edges",
+    "where": "div.wrap.mo-pc__grid > div.mo-pc__text > ol.mo-pc__steps > li.mo-pc__step:nth-of-type(1) \"Select your vehicle or fixed transferFil\"",
+    "msg": "3 text blocks start on a left line at x 106, 26px from the container's left: text starts on the container's left, or on one split line (x 623, 732, 841) (also \"Hold your vehicle and pay in AUD\", \"Meet your driver on Nepal TimeYo\") (it is in a scroll scene: told as a WARN) (SR-6)",
+    "fix": "start the text on the container's left, or on the one split line every split shares",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "no-visual",
+    "where": "section#transfers \"Fixed-rate Nepal airport transfers\"",
+    "msg": "pictures, effects and mocks cover 21% of this section; a feature section needs a visual (about 25% or more)",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#transfers / section#faq",
+    "msg": "uneven space at the edge of a band: 168px outside its edge, 97px inside it (the space on either side of a change of ground reads as one gap only when the two match)",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "photo-set",
+    "where": "div.grid > a.tile.span-4:nth-of-type(2) > div.tile__media > img \"editorial-tour-mustang-500.jpg\"",
+    "msg": "7 photographs in more than one look: warm and cool photographs mixed (b* -20 to +13); the odd one out is editorial-tour-mustang-500.jpg",
+    "fix": "grade the photographs to one look (light, colour, warmth), or replace the odd one out",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "photo-weight",
+    "where": "div.wrap > div.grid.grid--top > div.frame.frame--photo > img.frame__img:nth-of-type(1) \"editorial-fleet-sedan-valley.jpg\"",
+    "msg": "a photograph is 3x or more wider than drawn on the phone, with no srcset: editorial-fleet-sedan-valley.jpg is 1200px (291 KB) for a 342px frame; on a phone it arrives late and its frame shows only its ground until then",
+    "fix": "give each photograph srcset and sizes (a 800px and a 1600px file), or a smaller file: the frame never shows empty",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   }
+  ],
+  "crashed": [],
+  "seconds": {
+   "consistency": 124,
+   "layout": 5
+  }
+ },
+ "open": [
+  {
+   "check": "edge-right",
+   "where": "#transfers figure.transfer-photo.span-6",
+   "msg": "ends at x 301.3; the right line is 366",
+   "fix": "end it on the .wrap right line",
+   "widths": [
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "edge-right"
+   ],
+   "wheres": [
+    "#transfers figure.transfer-photo.span-6"
+   ]
+  },
+  {
+   "check": "one-sided",
+   "where": "#transfers section.section \"Fixed-rate Nepal airport transfe\"",
+   "msg": "its visuals end at x 301.3, short of the right line 366",
+   "fix": "let the row reach both .wrap edges",
+   "widths": [
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "one-sided"
+   ],
+   "wheres": [
+    "#transfers section.section \"Fixed-rate Nepal airport transfe\""
+   ]
+  }
+ ],
+ "waived": [],
+ "warnCount": 25,
+ "at": "2026-12-05T08:57:44.240Z",
+ "openTold": true
+}

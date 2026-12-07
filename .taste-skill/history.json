@@ -1,0 +1,25 @@
+{
+  "palettes": [
+    "white-navy-tab"
+  ],
+  "types": [
+    "newsreader"
+  ],
+  "dealt": [
+    "newsreader",
+    "rethink",
+    "figtree"
+  ],
+  "moments": [
+    {
+      "id": "pinned-chapters",
+      "at": "2026-12-05T08:03:46.244Z",
+      "seed": "cab779e2"
+    },
+    {
+      "id": "word-highlight",
+      "at": "2026-12-05T08:03:46.244Z",
+      "seed": "cab779e2"
+    }
+  ]
+}

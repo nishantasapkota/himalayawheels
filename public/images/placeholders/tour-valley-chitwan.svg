@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-label="Valley, Nagarkot & Chitwan">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#162f23"/>
+      <stop offset="100%" stop-color="#2f5d47"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#sky)"/>
+  <circle cx="960" cy="175" r="72" fill="#f59e0b" opacity="0.22"/>
+  <circle cx="960" cy="175" r="42" fill="#f59e0b" opacity="0.45"/>
+  <polygon points="0,610 210,360 390,520 620,270 840,490 1030,330 1200,520 1200,800 0,800" fill="#ffffff" opacity="0.08"/>
+  <polygon points="0,680 280,450 510,600 760,390 990,560 1200,440 1200,800 0,800" fill="#000000" opacity="0.18"/>
+  <rect x="72" y="548" width="64" height="5" rx="2.5" fill="#f59e0b"/>
+  <text x="72" y="616" font-family="system-ui,-apple-system,sans-serif" font-size="48" font-weight="700" fill="#ffffff">Valley, Nagarkot & Chitwan</text>
+  <text x="72" y="668" font-family="system-ui,-apple-system,sans-serif" font-size="24" font-weight="400" fill="#e2e8f0">4-Day Heritage & Safari Drive</text>
+  <text x="72" y="736" font-family="system-ui,-apple-system,sans-serif" font-size="16" letter-spacing="3" fill="#cbd5e1" opacity="0.75">HIMALAYA WHEELS · PLACEHOLDER ARTWORK</text>
+</svg>

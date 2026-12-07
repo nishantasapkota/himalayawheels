@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  verify:
+    name: Lint, Typecheck, Tests, Audit & Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: himalaya
+          POSTGRES_PASSWORD: himalaya
+          POSTGRES_DB: himalaya_wheels_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U himalaya -d himalaya_wheels_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgres://himalaya:himalaya@localhost:5432/himalaya_wheels_ci
+      BETTER_AUTH_SECRET: ci-only-random-secret-at-least-32-characters-long
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      EMAIL_PROVIDER: console
+      EMAIL_FROM: "Himalaya Wheels <ci@example.com>"
+      ADMIN_NOTIFICATION_EMAIL: admin@example.com
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Dependency vulnerability audit
+        run: pnpm audit --audit-level=high
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm exec next typegen && pnpm typecheck
+
+      - name: Unit tests (Vitest)
+        run: pnpm test
+
+      - name: Apply Drizzle migrations & seed CI database
+        run: pnpm db:migrate && pnpm db:seed
+
+      - name: Production build
+        run: pnpm build

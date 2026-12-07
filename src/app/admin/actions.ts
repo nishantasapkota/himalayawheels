@@ -1,0 +1,520 @@
+"use server";
+
+import { revalidatePath, updateTag } from "next/cache";
+import { AuthError, requireRole } from "@/server/auth/session";
+import {
+  adminCreateBalancePaymentLink,
+  adminCreatePricingRule,
+  adminCreateQuotePaymentLink,
+  adminDeletePricingRule,
+  adminDeleteTransferRate,
+  adminRefundBooking,
+  adminSendInquiryQuotation,
+  adminToggleTransferZone,
+  adminUpdateBookingStatus,
+  adminUpdateInquiryNotes,
+  adminUpdateInquiryStatus,
+  adminUpdateSiteSettings,
+  adminUpdateTourAddons,
+  adminUpdateUserRole,
+  adminUpsertFaq,
+  adminUpsertGuide,
+  adminUpsertTour,
+  adminUpsertTransferRate,
+  adminUpsertTransferZone,
+  adminUpsertVehicle,
+} from "@/server/services/admin.service";
+import {
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+} from "@/server/services/notification.service";
+import {
+  adminCreateBalanceLinkSchema,
+  adminCreateQuotePaymentLinkSchema,
+  adminFaqInputSchema,
+  adminGuideInputSchema,
+  adminInquiryNotesSchema,
+  adminInquiryStatusSchema,
+  adminPricingRuleInputSchema,
+  adminRefundBookingSchema,
+  adminSiteSettingsSchema,
+  adminTourInputSchema,
+  adminTransferRateInputSchema,
+  adminTransferZoneInputSchema,
+  adminUpdateBookingStatusSchema,
+  adminUpdateTourAddonsSchema,
+  adminUpdateUserRoleSchema,
+  adminVehicleInputSchema,
+} from "@/server/validators/admin";
+
+export type ActionResult<T = undefined> = [T] extends [undefined]
+  ? { ok: true } | { ok: false; error: string }
+  : { ok: true; data: T } | { ok: false; error: string };
+
+function safeError(err: unknown): string {
+  if (err instanceof AuthError) return err.message;
+  if (err instanceof Error) return err.message;
+  return "Action failed. Please try again.";
+}
+
+export async function updateBookingStatusAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminUpdateBookingStatusSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid booking status update." };
+
+    await adminUpdateBookingStatus({
+      actorUserId: session.user.id,
+      ...parsed.data,
+    });
+    revalidatePath("/admin");
+    revalidatePath("/admin/bookings");
+    revalidatePath("/admin/calendar");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function refundBookingAction(input: unknown): Promise<ActionResult<{ refundId: string }>> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminRefundBookingSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid refund request." };
+    }
+
+    const refund = await adminRefundBooking({
+      actorUserId: session.user.id,
+      ...parsed.data,
+    });
+    revalidatePath("/admin");
+    revalidatePath("/admin/bookings");
+    revalidatePath("/admin/audit-log");
+    return { ok: true, data: { refundId: refund.refundId } };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function createBalanceLinkAction(
+  input: unknown,
+): Promise<ActionResult<{ checkoutUrl: string; amountCents: number }>> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminCreateBalanceLinkSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid booking ID." };
+
+    const result = await adminCreateBalancePaymentLink({
+      actorUserId: session.user.id,
+      bookingId: parsed.data.bookingId,
+    });
+    revalidatePath("/admin/bookings");
+    return { ok: true, data: result };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertVehicleAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminVehicleInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      slug: formData.get("slug"),
+      name: formData.get("name"),
+      category: formData.get("category"),
+      description: formData.get("description") || undefined,
+      seatsMin: formData.get("seatsMin"),
+      seatsMax: formData.get("seatsMax"),
+      bags: formData.get("bags"),
+      transmission: formData.get("transmission"),
+      fuelType: formData.get("fuelType"),
+      dailyPriceCents: formData.get("dailyPriceCents"),
+      imageUrl: formData.get("imageUrl") || undefined,
+      featuresText: formData.get("featuresText") || undefined,
+      isActive: formData.get("isActive") === "on",
+      sortOrder: formData.get("sortOrder") || 0,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid vehicle data." };
+    }
+
+    await adminUpsertVehicle(session.user.id, parsed.data);
+    updateTag("vehicles");
+    revalidatePath("/admin/vehicles");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertTourAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const rawAddonsJson = formData.get("addonsJson");
+    let addons: unknown = [];
+    if (typeof rawAddonsJson === "string" && rawAddonsJson.trim().length > 0) {
+      try {
+        addons = JSON.parse(rawAddonsJson);
+      } catch {
+        return { ok: false, error: "Invalid add-ons format." };
+      }
+    }
+
+    const parsed = adminTourInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      slug: formData.get("slug"),
+      title: formData.get("title"),
+      summary: formData.get("summary"),
+      description: formData.get("description"),
+      durationDays: formData.get("durationDays"),
+      vehicleType: formData.get("vehicleType"),
+      maxPassengers: formData.get("maxPassengers"),
+      basePriceCents: formData.get("basePriceCents"),
+      imageUrl: formData.get("imageUrl") || undefined,
+      tagsText: formData.get("tagsText") || undefined,
+      addons,
+      requiresQuote: formData.get("requiresQuote") === "on",
+      isActive: formData.get("isActive") === "on",
+      sortOrder: formData.get("sortOrder") || 0,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid tour data." };
+    }
+
+    await adminUpsertTour(session.user.id, parsed.data);
+    updateTag("tours");
+    revalidatePath("/admin/tours");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function updateTourAddonsAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminUpdateTourAddonsSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid add-ons data." };
+    }
+
+    const updated = await adminUpdateTourAddons(
+      session.user.id,
+      parsed.data.tourId,
+      parsed.data.addons,
+    );
+    updateTag("tours");
+    updateTag(`tour:${updated.slug}`);
+    revalidatePath("/admin/tours");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertTransferZoneAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminTransferZoneInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      slug: formData.get("slug"),
+      name: formData.get("name"),
+      kind: formData.get("kind"),
+      airportCode: formData.get("airportCode") || undefined,
+      isActive: formData.get("isActive") === "on",
+      sortOrder: formData.get("sortOrder") || 0,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid transfer zone." };
+    }
+
+    await adminUpsertTransferZone(session.user.id, parsed.data);
+    updateTag("transfers");
+    revalidatePath("/admin/transfers");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function toggleTransferZoneAction(
+  zoneId: string,
+  isActive: boolean,
+): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    await adminToggleTransferZone(session.user.id, zoneId, isActive);
+    updateTag("transfers");
+    revalidatePath("/admin/transfers");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertTransferRateAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminTransferRateInputSchema.safeParse({
+      airportZoneId: formData.get("airportZoneId"),
+      destinationZoneId: formData.get("destinationZoneId"),
+      vehicleCategory: formData.get("vehicleCategory"),
+      priceAud: formData.get("priceAud"),
+      estimatedDurationMinutes: formData.get("estimatedDurationMinutes"),
+      isActive: formData.get("isActive") === "on",
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid transfer rate." };
+    }
+
+    await adminUpsertTransferRate(session.user.id, parsed.data);
+    updateTag("transfers");
+    revalidatePath("/admin/transfers");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function deleteTransferRateAction(rateId: string): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    await adminDeleteTransferRate(session.user.id, rateId);
+    updateTag("transfers");
+    revalidatePath("/admin/transfers");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function createPricingRuleAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminPricingRuleInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      name: formData.get("name"),
+      scope: formData.get("scope"),
+      serviceType: formData.get("serviceType") || undefined,
+      vehicleCategory: formData.get("vehicleCategory") || undefined,
+      startsOn: formData.get("startsOn"),
+      endsOn: formData.get("endsOn"),
+      adjustmentType: formData.get("adjustmentType"),
+      adjustmentValue: formData.get("adjustmentValue"),
+      priority: formData.get("priority") || 10,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid pricing rule." };
+    }
+
+    await adminCreatePricingRule(session.user.id, parsed.data);
+    revalidatePath("/admin/pricing");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function deletePricingRuleAction(ruleId: string): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    await adminDeletePricingRule(session.user.id, ruleId);
+    revalidatePath("/admin/pricing");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function updateInquiryStatusAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminInquiryStatusSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid inquiry update." };
+
+    await adminUpdateInquiryStatus(
+      session.user.id,
+      parsed.data.inquiryId,
+      parsed.data.status,
+      parsed.data.adminNotes,
+    );
+    revalidatePath("/admin");
+    revalidatePath("/admin/inquiries");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function updateInquiryNotesAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminInquiryNotesSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid follow-up notes." };
+    }
+
+    await adminUpdateInquiryNotes(
+      session.user.id,
+      parsed.data.inquiryId,
+      parsed.data.adminNotes,
+    );
+    revalidatePath("/admin/inquiries");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function sendInquiryQuotationAction(
+  input: unknown,
+): Promise<ActionResult<{ quotationUrl: string; inquiryId: string }>> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminCreateQuotePaymentLinkSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid quotation details." };
+    }
+
+    const result = await adminSendInquiryQuotation(session.user.id, parsed.data);
+    revalidatePath("/admin/inquiries");
+    revalidatePath("/account/inquiries");
+    revalidatePath(`/account/inquiries/${result.inquiryId}`);
+    return { ok: true, data: result };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function createQuotePaymentLinkAction(
+  input: unknown,
+): Promise<ActionResult<{ checkoutUrl: string; reference: string }>> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminCreateQuotePaymentLinkSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid quote details." };
+    }
+
+    const result = await adminCreateQuotePaymentLink(session.user.id, parsed.data);
+    revalidatePath("/admin/inquiries");
+    revalidatePath("/admin/bookings");
+    return { ok: true, data: result };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertFaqAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminFaqInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      question: formData.get("question"),
+      answer: formData.get("answer"),
+      category: formData.get("category") || "general",
+      sortOrder: formData.get("sortOrder") || 0,
+      isPublished: formData.get("isPublished") === "on",
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid FAQ entry." };
+    }
+
+    await adminUpsertFaq(session.user.id, parsed.data);
+    updateTag("faqs");
+    revalidatePath("/admin/cms");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertGuideAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminGuideInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      slug: formData.get("slug"),
+      title: formData.get("title"),
+      excerpt: formData.get("excerpt"),
+      body: formData.get("body"),
+      tagsText: formData.get("tagsText") || undefined,
+      status: formData.get("status") || "draft",
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid guide article." };
+    }
+
+    await adminUpsertGuide(session.user.id, parsed.data);
+    updateTag("guides");
+    revalidatePath("/admin/cms");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function updateUserRoleAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminUpdateUserRoleSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid role change." };
+
+    await adminUpdateUserRole(session.user.id, parsed.data.userId, parsed.data.role);
+    revalidatePath("/admin/customers");
+    revalidatePath("/admin/audit-log");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function updateSiteSettingsAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminSiteSettingsSchema.safeParse({
+      paymentMode: formData.get("paymentMode"),
+      depositPercent: formData.get("depositPercent"),
+      freeCancellationHours: formData.get("freeCancellationHours"),
+      holdMinutes: formData.get("holdMinutes"),
+      outsideValleySurchargePercent: formData.get("outsideValleySurchargePercent"),
+      roundTripDiscountPercent: formData.get("roundTripDiscountPercent"),
+      contactEmail: formData.get("contactEmail"),
+      contactPhone: formData.get("contactPhone"),
+      whatsappNumber: formData.get("whatsappNumber"),
+      businessAddress: formData.get("businessAddress"),
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid settings." };
+    }
+
+    await adminUpdateSiteSettings(session.user.id, parsed.data);
+    updateTag("site-settings");
+    revalidatePath("/admin/settings");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function markNotificationReadAction(notificationId: string): Promise<ActionResult> {
+  try {
+    await requireRole(["staff", "admin"]);
+    await markAdminNotificationRead(notificationId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function markAllNotificationsReadAction(): Promise<ActionResult> {
+  try {
+    await requireRole(["staff", "admin"]);
+    await markAllAdminNotificationsRead();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}

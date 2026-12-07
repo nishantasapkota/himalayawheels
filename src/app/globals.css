@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@source not "../../.taste-skill";
+@source not "../../public/assets";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #141819;
+  --card: #ffffff;
+  --card-foreground: #141819;
+  --popover: #ffffff;
+  --popover-foreground: #141819;
+  --primary: #3d8fce;
+  --primary-foreground: #ffffff;
+  --secondary: #eef4fa;
+  --secondary-foreground: #1a2022;
+  --muted: #f1f5f9;
+  --muted-foreground: #4e5659;
+  --accent: #e1eef9;
+  --accent-foreground: #141819;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #3d8fce;
+  --radius: 0.75rem;
+
+  /* Custom motion curves (Emil Kowalski design-engineering system) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+/* Gate hover zoom & arrow micro-nudge behind fine-pointer devices so touch taps never stick */
+.hover-zoom-img {
+  transition: transform 260ms var(--ease-out);
+}
+
+.hover-arrow-shift {
+  transition: transform 180ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .hover-zoom-img {
+    transform: scale(1.03);
+  }
+
+  .group:hover .hover-arrow-shift {
+    transform: translateX(2px);
+  }
+}
+
+/* Subtle, non-blocking hero entrance (short non-uniform stagger, under 300ms) */
+@keyframes hwFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-reveal {
+  opacity: 0;
+  animation: hwFadeUp 280ms var(--ease-out) forwards;
+}
+
+.hero-reveal-1 { animation-delay: 0ms; }
+.hero-reveal-2 { animation-delay: 50ms; }
+.hero-reveal-3 { animation-delay: 90ms; }
+.hero-reveal-4 { animation-delay: 130ms; }
+
+/* Reduced motion: remove movement/transform animations while keeping gentle opacity/color cues */
+@media (prefers-reduced-motion: reduce) {
+  .hover-zoom-img,
+  .hover-arrow-shift {
+    transition: none;
+    transform: none !important;
+  }
+
+  .hero-reveal {
+    opacity: 1;
+    animation: none;
+    transform: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
