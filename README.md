@@ -1,5 +1,8 @@
 # Himalaya Wheels
 
+<!-- deploy trigger -->
+
+
 Production-grade, full-stack vehicle rental (always with driver), Nepal airport transfer, and multi-day Himalayan jeep tour booking platform built with **Next.js 16 (App Router)**, **TypeScript (strict)**, **Tailwind CSS v4**, **Drizzle ORM + PostgreSQL**, **Better Auth**, and **Stripe Checkout (AUD)**.
 
 ## Architecture
