@@ -16,6 +16,7 @@ import {
   Percent,
   PlaneLanding,
   Settings,
+  UserCog,
   Users,
   X,
 } from "lucide-react";
@@ -71,6 +72,7 @@ const NAV_GROUPS: readonly {
       { href: "/admin/pricing", label: "Pricing Rules", icon: Percent, adminOnly: true },
       { href: "/admin/customers", label: "Users & Roles", icon: Users, adminOnly: true },
       { href: "/admin/settings", label: "Settings", icon: Settings, adminOnly: true },
+      { href: "/admin/profile", label: "Profile & Security", icon: UserCog, adminOnly: true },
       { href: "/admin/audit-log", label: "Audit Log", icon: History, adminOnly: true },
     ],
   },
