@@ -9,6 +9,7 @@ export function AdminActionForm({
   submitLabel,
   successMessage = "Saved.",
   resetOnSuccess = false,
+  onSuccess,
   className,
   children,
 }: {
@@ -16,6 +17,7 @@ export function AdminActionForm({
   submitLabel: string;
   successMessage?: string;
   resetOnSuccess?: boolean;
+  onSuccess?: () => void;
   className?: string;
   children: ReactNode;
 }) {
@@ -36,6 +38,7 @@ export function AdminActionForm({
       }
       setFeedback({ ok: true, text: successMessage });
       if (resetOnSuccess) form.reset();
+      onSuccess?.();
     });
   }
 

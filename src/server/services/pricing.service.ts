@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   getCityTransferRoute,
+  PRICING_RULES_ENABLED,
   type DrivingArea,
   type PaymentMode,
   type PricingRuleScope,
@@ -395,8 +396,13 @@ function nepalDateOrNull(date: Date): string | null {
  * Active pricing rules that can overlap the given Nepal dates (inclusive), filtered in
  * SQL via pricing_rule_active_dates_idx. A null bound is left open. The in-memory
  * `selectBestPricingRule` still applies the exact overlap and scope checks.
+ * Returns no rules while PRICING_RULES_ENABLED is false, so every quote uses base rates.
  */
-function loadActivePricingRules(fromDateNepal: string | null, toDateNepal: string | null) {
+async function loadActivePricingRules(
+  fromDateNepal: string | null,
+  toDateNepal: string | null,
+): Promise<(typeof schema.pricingRule.$inferSelect)[]> {
+  if (!PRICING_RULES_ENABLED) return [];
   const conditions: SQL[] = [eq(schema.pricingRule.isActive, true)];
   if (fromDateNepal) conditions.push(gte(schema.pricingRule.endsOn, fromDateNepal));
   if (toDateNepal) conditions.push(lte(schema.pricingRule.startsOn, toDateNepal));

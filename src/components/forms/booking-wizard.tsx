@@ -3,7 +3,10 @@
 import {
   ArrowLeftRight,
   ArrowRight,
+  Briefcase,
+  CalendarDays,
   Car,
+  Check,
   CheckCircle2,
   ChevronDown,
   Compass,
@@ -16,7 +19,10 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
 } from "lucide-react";
+import * as SelectPrimitive from "@radix-ui/react-select";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState, useTransition } from "react";
 import {
@@ -59,7 +65,10 @@ export type WizardVehicle = {
   name: string;
   category: VehicleCategory;
   seatsMax: number;
+  bags: number;
   dailyPriceCents: number;
+  imageUrl: string;
+  imageAlt: string;
 };
 
 export type WizardTourAddon = {
@@ -75,6 +84,7 @@ export type WizardTour = {
   basePriceCents: number;
   requiresQuote: boolean;
   addons: readonly WizardTourAddon[];
+  imageUrl: string;
 };
 
 export type WizardZone = {
@@ -427,6 +437,7 @@ export function BookingWizard({
   const [customAirportName, setCustomAirportName] = useState("");
 
   const [destinationSlug, setDestinationSlug] = useState(() => {
+    if (prefill.destination === CUSTOM_ADDRESS_OPTION) return CUSTOM_ADDRESS_OPTION;
     if (prefill.destination && areas.some((a) => a.slug === prefill.destination)) {
       return prefill.destination;
     }
@@ -1797,21 +1808,7 @@ export function BookingWizard({
                     </h2>
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor="tour-select"
-                      className="text-[13px] font-medium text-foreground/90"
-                    >
-                      Multi-day tour package
-                    </Label>
-                    <StyledSelect id="tour-select" value={tourSlug} onChange={handleTourChange}>
-                      {instantTours.map((t) => (
-                        <option key={t.slug} value={t.slug}>
-                          {t.title} ({t.durationDays} days · {formatAud(t.basePriceCents)} flat group)
-                        </option>
-                      ))}
-                    </StyledSelect>
-                  </div>
+                  <TourPicker tours={instantTours} value={tourSlug} onChange={handleTourChange} />
 
                   {activeTour && activeTour.addons.length > 0 ? (
                     <div className="space-y-2.5 sm:col-span-2">
@@ -1916,21 +1913,11 @@ export function BookingWizard({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor="rental-vehicle"
-                      className="text-[13px] font-medium text-foreground/90"
-                    >
-                      Vehicle (always with driver)
-                    </Label>
-                    <StyledSelect id="rental-vehicle" value={vehicleSlug} onChange={setVehicleSlug}>
-                      {vehicles.map((v) => (
-                        <option key={v.slug} value={v.slug}>
-                          {v.name} — {formatAud(v.dailyPriceCents)}/day (up to {v.seatsMax} seats)
-                        </option>
-                      ))}
-                    </StyledSelect>
-                  </div>
+                  <VehiclePicker
+                    vehicles={vehicles}
+                    value={vehicleSlug}
+                    onChange={setVehicleSlug}
+                  />
 
                   <LocationSelect
                     id="rental-pickup"
@@ -2771,5 +2758,225 @@ export function BookingWizard({
         </Card>
       </aside>
     </div>
+  );
+}
+
+type PhotoSelectOption = {
+  value: string;
+  title: string;
+  imageUrl: string;
+  meta: ReactNode;
+  price: string;
+  priceNote: string;
+};
+
+function PhotoThumb({ src, className }: { src: string; className?: string }) {
+  return (
+    <span className={cn("relative shrink-0 overflow-hidden rounded-lg bg-muted", className)}>
+      <Image
+        src={src}
+        alt=""
+        fill
+        unoptimized={src.endsWith(".svg")}
+        sizes="96px"
+        className="object-cover"
+      />
+    </span>
+  );
+}
+
+/** `title` lets Radix wrap the name in Select.Value / Select.ItemText. */
+function PhotoOptionBody({ option, title }: { option: PhotoSelectOption; title: ReactNode }) {
+  return (
+    <span className="min-w-0 flex-1 space-y-0.5">
+      <span className="block text-sm font-semibold leading-snug text-foreground">{title}</span>
+      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+        {option.meta}
+      </span>
+    </span>
+  );
+}
+
+function PhotoOptionPrice({ option }: { option: PhotoSelectOption }) {
+  return (
+    <span className="shrink-0 text-right text-sm font-semibold text-foreground tabular-nums">
+      {option.price}
+      <span className="block text-[11px] font-normal text-muted-foreground">
+        {option.priceNote}
+      </span>
+    </span>
+  );
+}
+
+/** Popover select whose trigger and options show a photo, details and price for each choice. */
+function PhotoSelect({
+  id,
+  label,
+  options,
+  value,
+  onChange,
+  emptyLabel,
+}: {
+  id: string;
+  label: string;
+  options: PhotoSelectOption[];
+  value: string;
+  onChange: (value: string) => void;
+  emptyLabel: string;
+}) {
+  const selected = options.find((o) => o.value === value) ?? options[0];
+
+  return (
+    <div className="space-y-1.5 sm:col-span-2">
+      <Label htmlFor={id} className="text-[13px] font-medium text-foreground/90">
+        {label}
+      </Label>
+      <SelectPrimitive.Root value={selected?.value} onValueChange={onChange}>
+        <SelectPrimitive.Trigger
+          id={id}
+          disabled={!selected}
+          className="flex w-full items-center gap-2.5 rounded-xl border border-input bg-background p-2 pr-3.5 text-left transition-colors hover:border-foreground/25 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:border-primary sm:gap-3"
+        >
+          {selected ? (
+            <>
+              <PhotoThumb src={selected.imageUrl} className="h-11 w-16 sm:h-12 sm:w-[72px]" />
+              <PhotoOptionBody
+                option={selected}
+                title={<SelectPrimitive.Value>{selected.title}</SelectPrimitive.Value>}
+              />
+              <PhotoOptionPrice option={selected} />
+            </>
+          ) : (
+            <span className="flex-1 px-1.5 py-3 text-sm text-muted-foreground">{emptyLabel}</span>
+          )}
+          <SelectPrimitive.Icon asChild>
+            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </SelectPrimitive.Icon>
+        </SelectPrimitive.Trigger>
+
+        <SelectPrimitive.Portal>
+          <SelectPrimitive.Content
+            position="popper"
+            sideOffset={6}
+            collisionPadding={12}
+            className="z-50 max-h-[min(440px,var(--radix-select-content-available-height))] w-[var(--radix-select-trigger-width)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[0_18px_48px_rgb(11,21,38,0.16)]"
+          >
+            <SelectPrimitive.ScrollUpButton className="flex h-6 items-center justify-center text-muted-foreground">
+              <ChevronDown className="h-4 w-4 rotate-180" aria-hidden="true" />
+            </SelectPrimitive.ScrollUpButton>
+            <SelectPrimitive.Viewport className="p-1.5">
+              {options.map((option) => (
+                <SelectPrimitive.Item
+                  key={option.value}
+                  value={option.value}
+                  textValue={option.title}
+                  className="relative flex cursor-pointer select-none items-center gap-2.5 rounded-lg p-2 pr-8 outline-none transition-colors data-[highlighted]:bg-muted data-[state=checked]:bg-primary/[0.07] sm:gap-3 sm:pr-9"
+                >
+                  <PhotoThumb src={option.imageUrl} className="h-12 w-[68px] sm:h-14 sm:w-[88px]" />
+                  <PhotoOptionBody
+                    option={option}
+                    title={<SelectPrimitive.ItemText>{option.title}</SelectPrimitive.ItemText>}
+                  />
+                  <PhotoOptionPrice option={option} />
+                  <SelectPrimitive.ItemIndicator className="absolute right-2.5 top-1/2 -translate-y-1/2 text-primary">
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                  </SelectPrimitive.ItemIndicator>
+                </SelectPrimitive.Item>
+              ))}
+            </SelectPrimitive.Viewport>
+            <SelectPrimitive.ScrollDownButton className="flex h-6 items-center justify-center text-muted-foreground">
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            </SelectPrimitive.ScrollDownButton>
+          </SelectPrimitive.Content>
+        </SelectPrimitive.Portal>
+      </SelectPrimitive.Root>
+    </div>
+  );
+}
+
+function VehiclePicker({
+  vehicles,
+  value,
+  onChange,
+}: {
+  vehicles: WizardVehicle[];
+  value: string;
+  onChange: (slug: string) => void;
+}) {
+  const options = vehicles.map(
+    (v): PhotoSelectOption => ({
+      value: v.slug,
+      title: v.name,
+      imageUrl: v.imageUrl,
+      meta: (
+        <>
+          <span className="w-full sm:w-auto">{VEHICLE_CATEGORY_LABELS[v.category]}</span>
+          <span className="inline-flex items-center gap-1">
+            <Users className="h-3 w-3" aria-hidden="true" />
+            Up to {v.seatsMax}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Briefcase className="h-3 w-3" aria-hidden="true" />
+            {v.bags} bags
+          </span>
+        </>
+      ),
+      price: formatAud(v.dailyPriceCents),
+      priceNote: "per day",
+    }),
+  );
+
+  return (
+    <PhotoSelect
+      id="rental-vehicle"
+      label="Vehicle (always with driver)"
+      options={options}
+      value={value}
+      onChange={onChange}
+      emptyLabel="No vehicles available"
+    />
+  );
+}
+
+function TourPicker({
+  tours,
+  value,
+  onChange,
+}: {
+  tours: WizardTour[];
+  value: string;
+  onChange: (slug: string) => void;
+}) {
+  const options = tours.map(
+    (t): PhotoSelectOption => ({
+      value: t.slug,
+      title: t.title,
+      imageUrl: t.imageUrl,
+      meta: (
+        <>
+          <span className="inline-flex items-center gap-1">
+            <CalendarDays className="h-3 w-3" aria-hidden="true" />
+            {t.durationDays} days
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Users className="h-3 w-3" aria-hidden="true" />
+            Up to {t.maxPassengers} guests
+          </span>
+        </>
+      ),
+      price: formatAud(t.basePriceCents),
+      priceNote: "per group",
+    }),
+  );
+
+  return (
+    <PhotoSelect
+      id="tour-select"
+      label="Multi-day tour package"
+      options={options}
+      value={value}
+      onChange={onChange}
+      emptyLabel="No tour packages available"
+    />
   );
 }

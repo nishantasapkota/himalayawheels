@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { UPLOAD_FOLDERS } from "@/lib/constants";
 import { AuthError, requireRole } from "@/server/auth/session";
 import { getStorageProvider } from "@/server/integrations/storage";
 
-const folderSchema = z.enum(["vehicles", "tours", "guides"]);
+const folderSchema = z.enum(UPLOAD_FOLDERS);
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {

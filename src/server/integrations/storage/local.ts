@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { UploadFolder } from "@/lib/constants";
 import type { StorageProvider, UploadedImageResult } from "./types";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -54,7 +55,7 @@ export class LocalDiskStorageProvider implements StorageProvider {
   private readonly baseDir = path.join(process.cwd(), "public", "uploads");
 
   async saveImage(params: {
-    folder: "vehicles" | "tours" | "guides";
+    folder: UploadFolder;
     buffer: Buffer;
     declaredMimeType: string;
   }): Promise<UploadedImageResult> {

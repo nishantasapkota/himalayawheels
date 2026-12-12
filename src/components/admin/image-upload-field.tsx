@@ -3,6 +3,7 @@
 import { Upload } from "lucide-react";
 import { type ChangeEvent, useState } from "react";
 import { Label } from "@/components/ui/label";
+import type { UploadFolder } from "@/lib/constants";
 
 export function ImageUploadField({
   folder,
@@ -10,7 +11,7 @@ export function ImageUploadField({
   defaultValue = "",
   label = "Cover image (JPEG, PNG or WebP, max 5 MB)",
 }: {
-  folder: "vehicles" | "tours" | "guides";
+  folder: UploadFolder;
   name?: string;
   defaultValue?: string;
   label?: string;

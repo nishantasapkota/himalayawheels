@@ -11,9 +11,11 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
+    "db:migrate:check": "tsx scripts/db-migrate-check.ts",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx src/server/db/seed.ts",
+    "db:seed-carousel": "tsx src/server/db/seed-carousel.ts",
     "db:seed-admin": "tsx src/server/db/seed-admin.ts"
   },
   "dependencies": {

@@ -205,7 +205,14 @@ export const INQUIRY_STATUS_LABELS: Record<InquiryStatus, string> = {
   spam: "Spam",
 };
 
-export const PRICING_RULE_SCOPES = ["all", "service_type", "vehicle_category", "vehicle", "tour"] as const;
+/**
+ * Seasonal pricing rules are a planned feature. While this is false, quotes ignore any
+ * stored rules, the admin Pricing Rules screen is hidden, and new rules cannot be created.
+ * Flip to true to turn the feature back on; no data or schema changes are needed.
+ */
+export const PRICING_RULES_ENABLED = false;
+
+export const PRICING_RULE_SCOPES =["all", "service_type", "vehicle_category", "vehicle", "tour"] as const;
 export type PricingRuleScope = (typeof PRICING_RULE_SCOPES)[number];
 
 export const PRICING_ADJUSTMENT_TYPES = ["percent", "fixed"] as const;
@@ -216,3 +223,7 @@ export type CancelledBy = (typeof CANCELLED_BY)[number];
 
 export const GUIDE_POST_STATUSES = ["draft", "published"] as const;
 export type GuidePostStatus = (typeof GUIDE_POST_STATUSES)[number];
+
+/** Folders the admin image upload endpoint may write to. */
+export const UPLOAD_FOLDERS = ["vehicles", "tours", "guides", "carousel", "content"] as const;
+export type UploadFolder = (typeof UPLOAD_FOLDERS)[number];

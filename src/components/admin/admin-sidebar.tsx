@@ -7,12 +7,14 @@ import {
   Compass,
   ExternalLink,
   FileText,
+  GalleryHorizontal,
   History,
   Inbox,
   LayoutDashboard,
   LogOut,
   Menu,
   Mountain,
+  PanelsTopLeft,
   Percent,
   PlaneLanding,
   Settings,
@@ -25,7 +27,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AdminNotificationsBell } from "@/components/admin/admin-notifications-bell";
 import { authClient } from "@/lib/auth-client";
-import type { UserRole } from "@/lib/constants";
+import { PRICING_RULES_ENABLED, type UserRole } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -62,6 +64,18 @@ const NAV_GROUPS: readonly {
       { href: "/admin/vehicles", label: "Vehicles", icon: Car, adminOnly: false },
       { href: "/admin/tours", label: "Tour Packages", icon: Compass, adminOnly: false },
       { href: "/admin/transfers", label: "Airport Transfers", icon: PlaneLanding, adminOnly: false },
+    ],
+  },
+  {
+    title: "Content",
+    items: [
+      { href: "/admin/content", label: "Site Content", icon: PanelsTopLeft, adminOnly: false },
+      {
+        href: "/admin/carousel",
+        label: "Homepage Carousel",
+        icon: GalleryHorizontal,
+        adminOnly: false,
+      },
       { href: "/admin/cms", label: "FAQ & Guides", icon: FileText, adminOnly: false },
     ],
   },
@@ -69,7 +83,9 @@ const NAV_GROUPS: readonly {
     title: "Administration",
     adminOnly: true,
     items: [
-      { href: "/admin/pricing", label: "Pricing Rules", icon: Percent, adminOnly: true },
+      ...(PRICING_RULES_ENABLED
+        ? [{ href: "/admin/pricing", label: "Pricing Rules", icon: Percent, adminOnly: true }]
+        : []),
       { href: "/admin/customers", label: "Users & Roles", icon: Users, adminOnly: true },
       { href: "/admin/settings", label: "Settings", icon: Settings, adminOnly: true },
       { href: "/admin/profile", label: "Profile & Security", icon: UserCog, adminOnly: true },

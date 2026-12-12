@@ -3,15 +3,15 @@ import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import Image from "next/image";
 import Link from "next/link";
-import { PublicClosingCta } from "@/components/public/public-closing-cta";
+import { DefaultClosingCta } from "@/components/public/public-closing-cta";
 import { formatNepalDate } from "@/lib/formatters";
 import { listPublishedGuides } from "@/server/services/cms.service";
+import { getPageContent } from "@/server/services/site-content.service";
 
-export const metadata: Metadata = {
-  title: "Nepal Travel Guide",
-  description:
-    "Practical planning articles on Nepal road travel, choosing the right vehicle, and navigating Kathmandu and Pokhara airport transfers.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const c = await getPageContent("page.travelGuide");
+  return { title: c.metaTitle, description: c.metaDescription };
+}
 
 async function getCachedGuides() {
   "use cache";
@@ -42,7 +42,7 @@ function resolveGuideCover(post: {
 }
 
 export default async function TravelGuidePage() {
-  const guides = await getCachedGuides();
+  const [guides, c] = await Promise.all([getCachedGuides(), getPageContent("page.travelGuide")]);
   const [lead, ...rest] = guides;
   const leadCover = lead ? resolveGuideCover(lead) : null;
 
@@ -51,14 +51,13 @@ export default async function TravelGuidePage() {
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
         <header className="max-w-3xl">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#3d8fce]">
-            Journal &amp; Road Notes
+            {c.eyebrow}
           </p>
           <h1 className="mt-2.5 font-display text-4xl font-normal leading-[1.05] tracking-[-0.025em] text-[#0b1526] sm:text-6xl">
-            Nepal travel guide
+            {c.heading}
           </h1>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
-            Practical notes from our drivers on mountain road conditions, vehicle choice, and
-            arriving smoothly at Kathmandu and Pokhara airports.
+            {c.lead}
           </p>
         </header>
 
@@ -183,7 +182,7 @@ export default async function TravelGuidePage() {
         ) : null}
       </div>
 
-      <PublicClosingCta />
+      <DefaultClosingCta />
     </div>
   );
 }

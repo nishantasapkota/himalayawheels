@@ -13,6 +13,7 @@ import {
   USER_ROLES,
   VEHICLE_CATEGORIES,
 } from "@/lib/constants";
+import { sitePathImageSchema } from "@/lib/site-content/schema";
 
 const slugSchema = z
   .string()
@@ -223,6 +224,47 @@ export const adminGuideInputSchema = z.object({
   tagsText: z.string().trim().max(300).optional(),
   status: z.enum(GUIDE_POST_STATUSES).default("draft"),
 });
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((v) => (v ? v : undefined));
+
+export const CAROUSEL_MAX_HIGHLIGHTS = 4;
+
+export const adminCarouselSlideInputSchema = z.object({
+  id: uuidSchema.optional(),
+  vehicleId: z.string().uuid("Select a vehicle for this slide."),
+  imageUrl: sitePathImageSchema.optional(),
+  imageAlt: optionalText(200),
+  title: optionalText(120),
+  shortName: optionalText(40),
+  description: optionalText(400),
+  highlightsText: z
+    .string()
+    .trim()
+    .max(600)
+    .optional()
+    .transform((v) =>
+      (v ?? "")
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+    .pipe(
+      z
+        .array(z.string().max(60, "Keep each highlight under 60 characters."))
+        .max(CAROUSEL_MAX_HIGHLIGHTS, `Add at most ${CAROUSEL_MAX_HIGHLIGHTS} highlights.`),
+    ),
+  priceNote: optionalText(120),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  isPublished: z.boolean().default(true),
+});
+
+export const adminDeleteCarouselSlideSchema = z.object({ id: uuidSchema });
 
 export const adminUpdateUserRoleSchema = z.object({
   userId: z.string().min(1),

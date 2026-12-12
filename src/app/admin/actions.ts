@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { PRICING_RULES_ENABLED } from "@/lib/constants";
+import { isSiteContentKey } from "@/lib/site-content/sections";
 import { AuthError, requireRole } from "@/server/auth/session";
 import {
   adminCreateBalancePaymentLink,
@@ -25,12 +27,23 @@ import {
   adminUpsertVehicle,
 } from "@/server/services/admin.service";
 import {
+  adminDeleteCarouselSlide,
+  adminUpsertCarouselSlide,
+} from "@/server/services/carousel.service";
+import {
+  adminResetSiteSection,
+  adminSaveSiteSection,
+  SITE_CONTENT_TAG,
+} from "@/server/services/site-content.service";
+import {
   markAdminNotificationRead,
   markAllAdminNotificationsRead,
 } from "@/server/services/notification.service";
 import {
+  adminCarouselSlideInputSchema,
   adminCreateBalanceLinkSchema,
   adminCreateQuotePaymentLinkSchema,
+  adminDeleteCarouselSlideSchema,
   adminFaqInputSchema,
   adminGuideInputSchema,
   adminInquiryNotesSchema,
@@ -293,6 +306,9 @@ export async function deleteTransferRateAction(rateId: string): Promise<ActionRe
 export async function createPricingRuleAction(formData: FormData): Promise<ActionResult> {
   try {
     const session = await requireRole("admin");
+    if (!PRICING_RULES_ENABLED) {
+      return { ok: false, error: "Pricing rules are not available yet." };
+    }
     const parsed = adminPricingRuleInputSchema.safeParse({
       id: formData.get("id") || undefined,
       name: formData.get("name"),
@@ -450,6 +466,80 @@ export async function upsertGuideAction(formData: FormData): Promise<ActionResul
     await adminUpsertGuide(session.user.id, parsed.data);
     updateTag("guides");
     revalidatePath("/admin/cms");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function upsertCarouselSlideAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminCarouselSlideInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      vehicleId: formData.get("vehicleId"),
+      imageUrl: formData.get("imageUrl") || undefined,
+      imageAlt: formData.get("imageAlt") || undefined,
+      title: formData.get("title") || undefined,
+      shortName: formData.get("shortName") || undefined,
+      description: formData.get("description") || undefined,
+      highlightsText: formData.get("highlightsText") || undefined,
+      priceNote: formData.get("priceNote") || undefined,
+      sortOrder: formData.get("sortOrder") || 0,
+      isPublished: formData.get("isPublished") === "on",
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid carousel slide." };
+    }
+
+    await adminUpsertCarouselSlide(session.user.id, parsed.data);
+    updateTag("carousel");
+    revalidatePath("/admin/carousel");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function deleteCarouselSlideAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminDeleteCarouselSlideSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid carousel slide." };
+
+    await adminDeleteCarouselSlide(session.user.id, parsed.data.id);
+    updateTag("carousel");
+    revalidatePath("/admin/carousel");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function saveSiteContentAction(key: string, value: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    if (!isSiteContentKey(key)) return { ok: false, error: "Unknown content section." };
+
+    await adminSaveSiteSection(session.user.id, key, value);
+    updateTag(SITE_CONTENT_TAG);
+    revalidatePath("/admin/content");
+    revalidatePath(`/admin/content/${key}`);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function resetSiteContentAction(key: string): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    if (!isSiteContentKey(key)) return { ok: false, error: "Unknown content section." };
+
+    await adminResetSiteSection(session.user.id, key);
+    updateTag(SITE_CONTENT_TAG);
+    revalidatePath("/admin/content");
+    revalidatePath(`/admin/content/${key}`);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: safeError(err) };

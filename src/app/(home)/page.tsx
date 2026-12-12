@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import { Suspense } from "react";
 import { HomeBookingWidget } from "@/components/home-booking-widget";
@@ -14,25 +15,42 @@ import { BackToTop } from "@/components/motion/back-to-top";
 import { HomeMotion } from "@/components/motion/home-motion";
 import { Marquee } from "@/components/motion/marquee";
 import { SplitReveal } from "@/components/motion/split-reveal";
+import { InlineText } from "@/components/public/inline-text";
 import { JsonLdScript } from "@/components/public/json-ld-script";
 import { publicEnv } from "@/config/public-env";
 import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
 import { formatAud, formatDurationMinutes } from "@/lib/formatters";
 import { buildLocalBusinessJsonLd } from "@/lib/json-ld";
+import { fillSectionTokens } from "@/lib/site-content/fields";
+import { type SiteContentKey, srcSetFor } from "@/lib/site-content/sections";
+import { DEFAULT_CAROUSEL_PRICE_NOTE } from "@/lib/fleet-carousel";
+import { listPublishedCarouselItems } from "@/server/services/carousel.service";
 import { listTours, listTransferCatalog, listVehicles } from "@/server/services/catalog.service";
 import {
   getSiteSettings,
   listPublishedFaqs,
   listPublishedGuides,
 } from "@/server/services/cms.service";
+import { getPageContent, getSiteContentWithTokens } from "@/server/services/site-content.service";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const seo = await getPageContent("home.seo");
+  return {
+    title: seo.metaTitle,
+    description: seo.metaDescription,
+    openGraph: { title: seo.metaTitle, description: seo.metaDescription },
+    twitter: { title: seo.metaTitle, description: seo.metaDescription },
+  };
+}
 
 async function getHomeData() {
   "use cache";
-  cacheTag("vehicles", "tours", "transfers", "faqs", "guides", "site-settings");
+  cacheTag("vehicles", "tours", "transfers", "faqs", "guides", "site-settings", "carousel");
   cacheLife("minutes");
 
-  const [vehicles, tours, transfers, faqs, guides, settings] = await Promise.all([
+  const [vehicles, carouselItems, tours, transfers, faqs, guides, settings] = await Promise.all([
     listVehicles({ sort: "featured" }),
+    listPublishedCarouselItems(),
     listTours(),
     listTransferCatalog(),
     listPublishedFaqs(),
@@ -52,6 +70,7 @@ async function getHomeData() {
 
   return {
     vehicles,
+    carouselItems,
     tours: tours.slice(0, 3),
     airports: transfers.airports.map((a) => ({
       slug: a.slug,
@@ -115,6 +134,35 @@ const TOUR_MEDIA: Record<
   },
 };
 
+type HomeTour = {
+  slug: string;
+  title: string;
+  summary: string;
+  images: { url: string; alt: string }[];
+};
+
+/** Built-in editorial art per tour, replaced by a photo uploaded in Admin → Tour Packages. */
+function tourMedia(tour: HomeTour) {
+  const fallback = TOUR_MEDIA[tour.slug] ?? {
+    title: tour.title,
+    src: "/assets/img/editorial-tour-mustang.jpg",
+    alt: tour.title,
+    source: "client" as const,
+    summary: tour.summary,
+  };
+  const uploaded = tour.images[0];
+  if (uploaded?.url.startsWith("/uploads/")) {
+    return {
+      ...fallback,
+      src: uploaded.url,
+      srcSet: undefined,
+      alt: uploaded.alt || tour.title,
+      source: "client" as const,
+    };
+  }
+  return fallback;
+}
+
 const FAQ_HEADING_BY_CATEGORY: Record<string, string> = {
   rentals: "Driver-included Nepal vehicles",
   airport_transfer: "Flight delays at Kathmandu airport",
@@ -149,6 +197,7 @@ function RollText({ children }: { children: string }) {
 export default async function HomePage() {
   const {
     vehicles,
+    carouselItems,
     tours,
     airports,
     areas,
@@ -159,6 +208,23 @@ export default async function HomePage() {
     settings,
     copyrightYear,
   } = await getHomeData();
+  const { content, tokens } = await getSiteContentWithTokens();
+  const liveTokens = {
+    ...tokens,
+    vehicleCount: vehicles.length,
+    lowestTransfer: formatAud(lowestTransferCents),
+  };
+  const cms = <K extends SiteContentKey>(key: K) => fillSectionTokens(content[key], liveTokens);
+  const hero = cms("home.hero");
+  const fleetHead = cms("home.fleet");
+  const statement = cms("home.statement");
+  const toursHead = cms("home.tours");
+  const transfersHead = cms("home.transfers");
+  const journalHead = cms("home.journal");
+  const faqHead = cms("home.faq");
+  const how = cms("home.how");
+  const closing = cms("home.closing");
+  const footer = cms("global.footer");
 
   const minByCategories = (cats: string[], fallbackCents: number) => {
     const matched = vehicles.filter((v) => cats.includes(v.category));
@@ -170,7 +236,13 @@ export default async function HomePage() {
   const countByCategories = (cats: string[]) =>
     vehicles.filter((v) => cats.includes(v.category)).length;
 
-  const fleetClasses: FleetCarouselItem[] = [
+  // Built-in vehicle classes, shown until staff publish slides in Admin > Homepage Carousel.
+  const classLinks = {
+    priceNote: DEFAULT_CAROUSEL_PRICE_NOTE,
+    bookLabel: "Book this class",
+    moreLabel: "View vehicles",
+  };
+  const defaultFleetClasses: FleetCarouselItem[] = [
     {
       key: "valley",
       index: "01",
@@ -184,6 +256,7 @@ export default async function HomePage() {
       img: "/assets/img/fleet-cutout-sedan.webp",
       alt: "Silver compact crossover SUV three-quarter studio view",
       highlights: ["1–5 passengers", "Kathmandu Valley", "Licensed local driver"],
+      ...classLinks,
     },
     {
       key: "mountain",
@@ -198,6 +271,7 @@ export default async function HomePage() {
       img: "/assets/img/fleet-cutout-4wd.webp",
       alt: "Dark metallic mountain 4WD expedition SUV three-quarter studio view",
       highlights: ["Up to 7 guests", "High-clearance 4WD", "Mustang & Pokhara ready"],
+      ...classLinks,
     },
     {
       key: "group",
@@ -212,6 +286,7 @@ export default async function HomePage() {
       img: "/assets/img/fleet-cutout-van.webp",
       alt: "White 14-seat touring passenger van three-quarter studio view",
       highlights: ["14–26 passengers", "Generous luggage bay", "Group & family touring"],
+      ...classLinks,
     },
     {
       key: "executive",
@@ -226,8 +301,10 @@ export default async function HomePage() {
       img: "/assets/img/fleet-cutout-executive.webp",
       alt: "Deep obsidian luxury executive hybrid SUV three-quarter studio view",
       highlights: ["4 executive seats", "Onboard Wi-Fi", "Formal English driver"],
+      ...classLinks,
     },
   ];
+  const fleetSlides = carouselItems.length > 0 ? carouselItems : defaultFleetClasses;
 
   const jsonLd = buildLocalBusinessJsonLd({
     appUrl: publicEnv.NEXT_PUBLIC_APP_URL,
@@ -243,13 +320,7 @@ export default async function HomePage() {
   };
 
   const heroTourSlides: HeroTourSlide[] = tours.map((tour) => {
-    const media = TOUR_MEDIA[tour.slug] ?? {
-      title: tour.title,
-      src: "/assets/img/editorial-tour-mustang.jpg",
-      alt: tour.title,
-      source: "client" as const,
-      summary: tour.summary,
-    };
+    const media = tourMedia(tour);
     return {
       slug: tour.slug,
       title: media.title,
@@ -446,42 +517,35 @@ export default async function HomePage() {
           <HeroAtmosphere />
 
           <div className="hw-hero__pins">
-            <button
-              type="button"
-              className="hw-hero-pin hw-hero-pin--peaks"
-              aria-label="Annapurna and Mustang private 4WD overland routes"
-            >
-              <span className="hw-hero-pin__dot" aria-hidden="true" />
-              <span className="hw-hero-pin__label">Annapurna &amp; Mustang · 4WD Routes</span>
-            </button>
-            <button
-              type="button"
-              className="hw-hero-pin hw-hero-pin--road"
-              aria-label="Chauffeur-driven fleet across Kathmandu, Pokhara, and Bhairahawa"
-            >
-              <span className="hw-hero-pin__dot" aria-hidden="true" />
-              <span className="hw-hero-pin__label">Licensed Local Drivers · KTM · PKR · BWA</span>
-            </button>
+            {hero.pins.map((pin, idx) => (
+              <button
+                key={pin}
+                type="button"
+                className={`hw-hero-pin ${idx === 0 ? "hw-hero-pin--peaks" : "hw-hero-pin--road"}`}
+                aria-label={pin}
+              >
+                <span className="hw-hero-pin__dot" aria-hidden="true" />
+                <span className="hw-hero-pin__label">{pin}</span>
+              </button>
+            ))}
           </div>
 
           <div className="wrap hw-hero__wrap">
             <div className="hw-hero__stage">
               <div className="hw-hero__copy">
                 <h1 id="hero-h">
-                  Private cars with <span className="hw-hero__accent">local drivers</span> in Nepal
+                  {hero.headingStart} <span className="hw-hero__accent">{hero.headingAccent}</span>
+                  {hero.headingEnd ? ` ${hero.headingEnd}` : null}
                 </h1>
-                <p className="hero__lead hw-hero__lead">
-                  Fixed-rate airport pickups from {formatAud(lowestTransferCents)}, mountain 4WDs,
-                  and overland tours — booked online in AUD.
-                </p>
+                <p className="hero__lead hw-hero__lead">{hero.lead}</p>
                 <div className="hw-hero__actions">
                   <div className="btn-row">
-                    <a className="btn hw-hero__cta-primary" href="/book" data-magnetic="">
-                      Book a vehicle
+                    <a className="btn hw-hero__cta-primary" href={hero.primaryCta.href} data-magnetic="">
+                      {hero.primaryCta.label}
                       <ArrowIcon />
                     </a>
-                    <a className="btn hw-hero__cta-ghost" href="#fleet">
-                      See {vehicles.length} vehicles
+                    <a className="btn hw-hero__cta-ghost" href={hero.secondaryCta.href}>
+                      {hero.secondaryCta.label}
                     </a>
                   </div>
                   <p className="hw-hero__meta">
@@ -531,33 +595,21 @@ export default async function HomePage() {
             <div className="section-head section-head--row">
               <div>
                 <h2 id="fleet-h" data-reveal="lines">
-                  {vehicles.length} vehicles with local drivers
+                  {fleetHead.heading}
                 </h2>
-                <p data-reveal="fade">
-                  Every daily rate covers a licensed mountain driver and air conditioning on Nepal
-                  Time.
-                </p>
+                <p data-reveal="fade">{fleetHead.lead}</p>
               </div>
               <a className="link" href="/vehicles" data-reveal="fade">
-                See all {vehicles.length} vehicles
+                {fleetHead.linkLabel}
               </a>
             </div>
-            <HomeFleetCarousel items={fleetClasses} />
+            <HomeFleetCarousel items={fleetSlides} />
           </div>
         </section>
 
-        <Marquee
-          items={[
-            "Kathmandu",
-            "Pokhara",
-            "Upper Mustang",
-            "Chitwan",
-            "Nagarkot",
-            "Bandipur",
-            "Lumbini",
-            "Annapurna",
-          ]}
-        />
+        {content["home.marquee"].places.length > 0 ? (
+          <Marquee items={content["home.marquee"].places} />
+        ) : null}
 
         {/* Screen 3: Operating rule statement (GSAP scrubbed word highlight) */}
         <section
@@ -567,12 +619,10 @@ export default async function HomePage() {
         >
           <div className="wrap">
             <p className="t-label" data-reveal="fade">
-              Operating rule
+              {statement.label}
             </p>
             <p className="hw-statement__text">
-              We do not rent self-drive cars in Nepal. Every sedan, touring van, and mountain 4WD
-              travels with a <strong>licensed local driver</strong>, priced upfront in Australian
-              Dollars and scheduled on Nepal Time.
+              <InlineText text={statement.text} strongClassName="" linkClassName="link" />
             </p>
           </div>
         </section>
@@ -581,13 +631,7 @@ export default async function HomePage() {
         <section className="section ground-inverse" id="tours" aria-labelledby="tours-h">
           <div className="hw-tours-bg" aria-hidden="true">
             {tours.map((tour, idx) => {
-              const media = TOUR_MEDIA[tour.slug] ?? {
-                title: tour.title,
-                src: "/assets/img/editorial-tour-mustang.jpg",
-                alt: tour.title,
-                source: "client" as const,
-                summary: tour.summary,
-              };
+              const media = tourMedia(tour);
               return (
                 <img
                   key={`bg-${tour.id}`}
@@ -608,27 +652,18 @@ export default async function HomePage() {
             <div className="section-head section-head--row">
               <div>
                 <h2 id="tours-h" data-reveal="lines">
-                  Multi-day private Himalayan tours
+                  {toursHead.heading}
                 </h2>
-                <p data-reveal="fade">
-                  Private vehicles with fuel, highway tolls, and driver accommodation included in
-                  one AUD total.
-                </p>
+                <p data-reveal="fade">{toursHead.lead}</p>
               </div>
               <a className="link" href="/tours" data-reveal="fade">
-                See all tours
+                {toursHead.linkLabel}
               </a>
             </div>
             <div className="hw-hscroll__viewport">
               <div className="hw-hscroll__track" data-hscroll-track="">
                 {tours.map((tour) => {
-                  const media = TOUR_MEDIA[tour.slug] ?? {
-                    title: tour.title,
-                    src: "/assets/img/editorial-tour-mustang.jpg",
-                    alt: tour.title,
-                    source: "client" as const,
-                    summary: tour.summary,
-                  };
+                  const media = tourMedia(tour);
                   return (
                     <a
                       key={tour.id}
@@ -664,16 +699,11 @@ export default async function HomePage() {
                 })}
                 <a className="hw-hscroll__end" href="/tours" data-cursor="View">
                   <div>
-                    <p className="t-label">Full catalog</p>
-                    <h3>See all private tours &amp; custom overland quotes</h3>
-                    <p>
-                      Upper Mustang permits, Pokhara loops, and multi-day family itineraries built
-                      to your dates.
-                    </p>
+                    <p className="t-label">{toursHead.endLabel}</p>
+                    <h3>{toursHead.endHeading}</h3>
+                    <p>{toursHead.endBody}</p>
                   </div>
-                  <span className="link">
-                    Browse all tours
-                  </span>
+                  <span className="link">{toursHead.endLinkLabel}</span>
                 </a>
               </div>
             </div>
@@ -689,15 +719,12 @@ export default async function HomePage() {
             <div className="section-head section-head--row">
               <div>
                 <h2 id="transfers-h" data-reveal="lines">
-                  Fixed-rate Nepal airport transfers
+                  {transfersHead.heading}
                 </h2>
-                <p data-reveal="fade">
-                  Per-vehicle AUD fares from Kathmandu (KTM), Pokhara (PKR), and Bhairahawa (BWA)
-                  with live flight tracking and 60 minutes arrival waiting.
-                </p>
+                <p data-reveal="fade">{transfersHead.lead}</p>
               </div>
               <a className="link" href="/airport-transfer" data-reveal="fade">
-                All airport routes
+                {transfersHead.linkLabel}
               </a>
             </div>
             <HomeTransfersShowcase rates={transferRatesShowcase} />
@@ -711,15 +738,12 @@ export default async function HomePage() {
               <div className="section-head section-head--row">
                 <div>
                   <h2 id="journal-h" data-reveal="lines">
-                    Nepal travel guide and road notes
+                    {journalHead.heading}
                   </h2>
-                  <p data-reveal="fade">
-                    Practical planning articles on mountain vehicles, seasonal routes, and arriving
-                    at Kathmandu airport.
-                  </p>
+                  <p data-reveal="fade">{journalHead.lead}</p>
                 </div>
                 <a className="link" href="/travel-guide" data-reveal="fade">
-                  Read all guides
+                  {journalHead.linkLabel}
                 </a>
               </div>
               <div className="hw-journal" data-reveal="stagger" data-stagger="0.12">
@@ -821,22 +845,21 @@ export default async function HomePage() {
             <div className="wrap hw-faq">
               <div className="hw-faq__aside">
                 <p className="t-label" data-reveal="fade">
-                  Support &amp; Booking
+                  {faqHead.label}
                 </p>
                 <h2 id="faq-h" data-reveal="lines">
-                  Questions before you book
+                  {faqHead.heading}
                 </h2>
                 <p className="hw-faq__lead" data-reveal="fade">
-                  Arranging Nepal transport for yourself or for parents from Australia? Five direct
-                  answers.
+                  {faqHead.lead}
                 </p>
                 <div className="hw-faq__actions" data-reveal="fade">
-                  <a className="btn hw-faq__cta" href="/contact">
-                    Contact dispatch
+                  <a className="btn hw-faq__cta" href={faqHead.primaryCta.href}>
+                    {faqHead.primaryCta.label}
                     <ArrowIcon />
                   </a>
-                  <a className="link" href="/faq">
-                    Read all questions
+                  <a className="link" href={faqHead.secondaryLink.href}>
+                    {faqHead.secondaryLink.label}
                   </a>
                 </div>
               </div>
@@ -856,75 +879,38 @@ export default async function HomePage() {
           <div className="wrap hw-how__grid">
             <div className="hw-how__text">
               <h2 id="how-h" data-reveal="lines">
-                How a booking works in three steps
+                {how.heading}
               </h2>
               <ol className="hw-how__steps">
                 <span className="hw-how__progress" data-how-progress="" aria-hidden="true" />
-                <li className="hw-how__step">
-                  <h3>Select your vehicle or fixed transfer</h3>
-                  <p>
-                    Filter by seats, luggage space, and road grade. Every vehicle hire and airport
-                    route shows its exact AUD total upfront.
-                  </p>
-                </li>
-                <li className="hw-how__step">
-                  <h3>Book and pay securely in AUD</h3>
-                  <p>
-                    Pay through hosted Stripe Checkout from your Himalaya Wheels account. Your
-                    checkout link stays open for {settings.holdMinutes} minutes.
-                  </p>
-                </li>
-                <li className="hw-how__step">
-                  <h3>Meet your driver on Nepal Time</h3>
-                  <p>
-                    Your booking reference, AUD receipt, and cancellation link arrive by email.
-                    Share your flight number for live arrival tracking.
-                  </p>
-                </li>
+                {how.steps.map((step, idx) => (
+                  <li key={idx} className="hw-how__step">
+                    <h3>{step.title}</h3>
+                    <p>{step.body}</p>
+                  </li>
+                ))}
               </ol>
               <p>
-                <a className="link" href="/vehicles">
-                  Compare vehicles and rates
+                <a className="link" href={how.link.href}>
+                  {how.link.label}
                 </a>
               </p>
             </div>
             <div className="hw-how__visuals">
-              <figure className="hw-how__visual">
-                <img
-                  src="/assets/img/photo-f132312299.jpg"
-                  srcSet="/assets/img/photo-f132312299-500.jpg 500w, /assets/img/photo-f132312299-960.jpg 960w, /assets/img/photo-f132312299.jpg 1280w"
-                  sizes="(max-width: 1023px) 100vw, 50vw"
-                  alt="Annapurna massif peaks illuminated by dawn light above deep blue foothills"
-                  width={1280}
-                  height={1024}
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
-              <figure className="hw-how__visual">
-                <img
-                  src="/assets/img/photo-f103454712-960.jpg"
-                  srcSet="/assets/img/photo-f103454712-500.jpg 500w, /assets/img/photo-f103454712-960.jpg 960w, /assets/img/photo-f103454712.jpg 1280w"
-                  sizes="(max-width: 1023px) 100vw, 50vw"
-                  alt="Snow-covered Himalayan summits rising above valley cloud under a clear blue sky"
-                  width={960}
-                  height={640}
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
-              <figure className="hw-how__visual">
-                <img
-                  src="/assets/img/photo-f55193664.jpg"
-                  srcSet="/assets/img/photo-f55193664-500.jpg 500w, /assets/img/photo-f55193664-960.jpg 960w, /assets/img/photo-f55193664.jpg 1280w"
-                  sizes="(max-width: 1023px) 100vw, 50vw"
-                  alt="Hilltop rooftops in Nagarkot silhouetted before the eastern Himalayan range at sunrise"
-                  width={1280}
-                  height={853}
-                  loading="lazy"
-                  decoding="async"
-                />
-              </figure>
+              {how.images.map(({ image }, idx) => (
+                <figure key={idx} className="hw-how__visual">
+                  <img
+                    src={image.url}
+                    srcSet={srcSetFor(image.url)}
+                    sizes="(max-width: 1023px) 100vw, 50vw"
+                    alt={image.alt}
+                    width={1280}
+                    height={960}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </figure>
+              ))}
             </div>
           </div>
         </section>
@@ -936,7 +922,7 @@ export default async function HomePage() {
           <div className="hw-close-banner">
             <img
               className="hw-close-banner__bg"
-              src="/assets/img/hero-layer-mountains.webp"
+              src={closing.background.url}
               alt=""
               width={1376}
               height={768}
@@ -947,22 +933,21 @@ export default async function HomePage() {
             <div className="hw-close-banner__scrim" aria-hidden="true" />
             <div className="hw-close-banner__inner">
               <div className="hw-close-banner__copy">
-                <p className="hw-close-banner__eyebrow">Kathmandu · Pokhara · Upper Mustang</p>
+                <p className="hw-close-banner__eyebrow">{closing.eyebrow}</p>
                 <SplitReveal as="h2" id="close-h" type="chars" scrub>
-                  Book a vehicle in Nepal
+                  {closing.heading}
                 </SplitReveal>
                 <p className="hw-close-banner__lead" data-reveal="fade">
-                  Fixed AUD rates via Stripe Checkout, licensed local drivers, and free cancellation{" "}
-                  {settings.freeCancellationHours} hours before Nepal Time pickup.
+                  {closing.lead}
                 </p>
               </div>
               <div className="hw-close-banner__actions" data-reveal="fade">
-                <a className="btn hw-close-banner__primary" href="/book" data-magnetic="0.22">
-                  Book a vehicle
+                <a className="btn hw-close-banner__primary" href={closing.primary.href} data-magnetic="0.22">
+                  {closing.primary.label}
                   <ArrowIcon />
                 </a>
-                <a className="btn hw-close-banner__ghost" href="/flight-inquiry">
-                  Request flight quote
+                <a className="btn hw-close-banner__ghost" href={closing.secondary.href}>
+                  {closing.secondary.label}
                 </a>
               </div>
             </div>
@@ -980,9 +965,7 @@ export default async function HomePage() {
                   decoding="async"
                 />
               </a>
-              <address className="hw-footer__address">
-                Kathmandu, Nepal &amp; Perth, Australia
-              </address>
+              <address className="hw-footer__address">{footer.homeAddress}</address>
               <a className="link" href="/contact">
                 Contact our dispatch team
               </a>
@@ -1012,22 +995,14 @@ export default async function HomePage() {
             <div className="hw-footer__schedule">
               <h3>Operating schedule</h3>
               <dl className="hw-footer__hours">
-                <div>
-                  <dt>Airport pickups</dt>
-                  <dd>24 hours, 7 days (NPT, UTC+05:45)</dd>
-                </div>
-                <div>
-                  <dt>Free cancellation</dt>
-                  <dd>Up to {settings.freeCancellationHours} hours before pickup</dd>
-                </div>
-                <div>
-                  <dt>Domestic flights</dt>
-                  <dd>
-                    <a className="link" href="/flight-inquiry">
-                      Request a Nepal flight quote
-                    </a>
-                  </dd>
-                </div>
+                {footer.schedule.map((row) => (
+                  <div key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd>
+                      <InlineText text={row.value} strongClassName="" linkClassName="link" />
+                    </dd>
+                  </div>
+                ))}
               </dl>
             </div>
           </div>

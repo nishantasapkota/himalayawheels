@@ -1,3 +1,5 @@
+import type { UploadFolder } from "@/lib/constants";
+
 export type UploadedImageResult = {
   url: string;
   key: string;
@@ -7,7 +9,7 @@ export type UploadedImageResult = {
 
 export interface StorageProvider {
   saveImage(params: {
-    folder: "vehicles" | "tours" | "guides";
+    folder: UploadFolder;
     buffer: Buffer;
     declaredMimeType: string;
   }): Promise<UploadedImageResult>;

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { createPricingRuleAction, deletePricingRuleAction } from "@/app/admin/actions";
 import { AdminActionForm } from "@/components/admin/admin-action-form";
@@ -23,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import {
   PRICING_ADJUSTMENT_TYPES,
   PRICING_RULE_SCOPES,
+  PRICING_RULES_ENABLED,
   SERVICE_TYPES,
   VEHICLE_CATEGORIES,
   type PricingRuleScope,
@@ -317,6 +319,7 @@ async function PricingAdminContent({ searchParams }: { searchParams: SearchParam
 }
 
 export default function AdminPricingPage({ searchParams }: { searchParams: SearchParams }) {
+  if (!PRICING_RULES_ENABLED) notFound();
   return (
     <Suspense fallback={<AdminPageSkeleton />}>
       <PricingAdminContent searchParams={searchParams} />

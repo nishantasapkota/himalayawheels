@@ -1,5 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { getPageContent } from "@/server/services/site-content.service";
 
 type PublicClosingCtaProps = {
   eyebrow?: string;
@@ -61,5 +62,46 @@ export function PublicClosingCta({
         </div>
       </div>
     </section>
+  );
+}
+
+/** The site-wide closing banner, edited under Site Content → Default closing banner. */
+export async function DefaultClosingCta() {
+  const c = await getPageContent("global.closingCta");
+  return (
+    <PublicClosingCta
+      eyebrow={c.eyebrow}
+      heading={c.heading}
+      body={c.body}
+      primaryHref={c.primary.href}
+      primaryLabel={c.primary.label}
+      secondaryHref={c.secondary.href}
+      secondaryLabel={c.secondary.label}
+    />
+  );
+}
+
+/** Closing banner built from a page section's `cta*` fields. */
+export function SectionClosingCta({
+  c,
+}: {
+  c: {
+    ctaEyebrow: string;
+    ctaHeading: string;
+    ctaBody: string;
+    ctaPrimary: { label: string; href: string };
+    ctaSecondary: { label: string; href: string };
+  };
+}) {
+  return (
+    <PublicClosingCta
+      eyebrow={c.ctaEyebrow}
+      heading={c.ctaHeading}
+      body={c.ctaBody}
+      primaryHref={c.ctaPrimary.href}
+      primaryLabel={c.ctaPrimary.label}
+      secondaryHref={c.ctaSecondary.href}
+      secondaryLabel={c.ctaSecondary.label}
+    />
   );
 }
