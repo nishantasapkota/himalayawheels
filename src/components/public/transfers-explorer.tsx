@@ -1,9 +1,21 @@
 "use client";
 
-import { ArrowRight, Check, ChevronDown, Clock, Plane, Search, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  MapPin,
+  Plane,
+  Search,
+  Sparkles,
+} from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { CUSTOM_ADDRESS_OPTION } from "@/lib/constants";
 import { formatAud } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +69,56 @@ function buildBookHref(
     category: option.vehicleCategory,
   });
   return `/book?${params.toString()}`;
+}
+
+const CORRIDORS_PER_PAGE = 6;
+
+/** Opens the booking wizard on Airport Transfer with "Other — Enter custom area" selected. */
+function buildCustomTransferHref(airportSlug: string | undefined): string {
+  const params = new URLSearchParams({
+    service: "airport_transfer",
+    destination: CUSTOM_ADDRESS_OPTION,
+  });
+  if (airportSlug) params.set("airport", airportSlug);
+  return `/book?${params.toString()}`;
+}
+
+/** Compact page list: 1 … 4 5 6 … 12 */
+function getPageItems(page: number, pageCount: number): (number | "gap")[] {
+  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i + 1);
+  const items: (number | "gap")[] = [1];
+  const start = Math.max(2, page - 1);
+  const end = Math.min(pageCount - 1, page + 1);
+  if (start > 2) items.push("gap");
+  for (let i = start; i <= end; i++) items.push(i);
+  if (end < pageCount - 1) items.push("gap");
+  items.push(pageCount);
+  return items;
+}
+
+function CustomTransferCard({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      className="group flex w-full items-center justify-between gap-4 rounded-2xl border border-dashed border-[#3d8fce]/45 bg-[#f7fafd] p-4 text-left transition-all duration-150 hover:border-[#3d8fce] hover:bg-[#f0f6fc] active:scale-[0.99]"
+    >
+      <div className="flex min-w-0 items-center gap-3.5">
+        <span className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-[#3d8fce] ring-1 ring-[#3d8fce]/20">
+          <MapPin className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-[#0b1526]">Custom route</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Destination not listed? Tell us where you&apos;re going and we&apos;ll quote it.
+          </p>
+        </div>
+      </div>
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-[#3d8fce]">
+        Request quote
+        <ArrowRight className="hover-arrow-shift h-3.5 w-3.5" aria-hidden="true" />
+      </span>
+    </Link>
+  );
 }
 
 export function TransferHeroCalculator({
@@ -295,6 +357,7 @@ export function TransfersExplorer({
     corridors[0]?.options[0]?.vehicleCategory ?? "",
   );
   const [direction, setDirection] = useState<Direction>("arrival");
+  const [requestedPage, setRequestedPage] = useState(1);
 
   const airports = useMemo(() => {
     const map = new Map<string, string>();
@@ -315,6 +378,26 @@ export function TransfersExplorer({
       return true;
     });
   }, [corridors, airportFilter, query]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / CORRIDORS_PER_PAGE));
+  const page = Math.min(requestedPage, pageCount);
+  const pageStart = (page - 1) * CORRIDORS_PER_PAGE;
+  const pageCorridors = filtered.slice(pageStart, pageStart + CORRIDORS_PER_PAGE);
+
+  const changeAirportFilter = (next: string) => {
+    setAirportFilter(next);
+    setRequestedPage(1);
+  };
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    setRequestedPage(1);
+  };
+
+  const customHref = buildCustomTransferHref(
+    airportFilter === "ALL"
+      ? undefined
+      : corridors.find((c) => c.airportCode === airportFilter)?.airportSlug,
+  );
 
   const active = filtered.find((c) => c.key === selectedKey) ?? filtered[0] ?? corridors[0] ?? null;
   const activeOption =
@@ -347,7 +430,7 @@ export function TransfersExplorer({
           <div className="flex items-center gap-1.5 overflow-x-auto">
             <button
               type="button"
-              onClick={() => setAirportFilter("ALL")}
+              onClick={() => changeAirportFilter("ALL")}
               className={cn(
                 "min-h-[38px] shrink-0 rounded-full px-4 text-xs font-medium transition-all duration-150 active:scale-[0.96]",
                 airportFilter === "ALL"
@@ -371,7 +454,7 @@ export function TransfersExplorer({
                 <button
                   key={code}
                   type="button"
-                  onClick={() => setAirportFilter(isOn ? "ALL" : code)}
+                  onClick={() => changeAirportFilter(isOn ? "ALL" : code)}
                   className={cn(
                     "min-h-[38px] shrink-0 rounded-full px-4 text-xs font-medium transition-all duration-150 active:scale-[0.96]",
                     isOn
@@ -393,7 +476,7 @@ export function TransfersExplorer({
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => changeQuery(e.target.value)}
               placeholder="Filter destination..."
               aria-label="Filter transfer destinations"
               className="h-[38px] w-full rounded-full border border-black/[0.09] bg-white pl-8 pr-3 text-xs text-[#0b1526] placeholder:text-muted-foreground focus:border-[#3d8fce] focus:outline-none"
@@ -408,19 +491,22 @@ export function TransfersExplorer({
           <button
             type="button"
             onClick={() => {
-              setAirportFilter("ALL");
-              setQuery("");
+              changeAirportFilter("ALL");
+              changeQuery("");
             }}
             className="mt-5 min-h-[44px] rounded-full bg-[#0b1526] px-6 text-sm font-medium text-white transition-all hover:bg-[#3d8fce] active:scale-[0.97]"
           >
             Show all corridors
           </button>
+          <div className="mx-auto mt-6 max-w-md">
+            <CustomTransferCard href={customHref} />
+          </div>
         </div>
       ) : (
         <div className="mt-10 grid gap-10 lg:grid-cols-12 lg:items-start">
           {/* Left: deduplicated corridor list */}
           <div className="space-y-2.5 lg:col-span-6">
-            {filtered.map((corridor) => {
+            {pageCorridors.map((corridor) => {
               const isSelected = corridor.key === active.key;
               return (
                 <button
@@ -476,6 +562,68 @@ export function TransfersExplorer({
                 </button>
               );
             })}
+
+            {pageCount > 1 ? (
+              <nav
+                aria-label="Transfer routes pages"
+                className="flex flex-wrap items-center justify-between gap-3 pt-2"
+              >
+                <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+                  Showing {pageStart + 1}–{pageStart + pageCorridors.length} of {filtered.length}
+                </p>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRequestedPage(page - 1)}
+                    disabled={page <= 1}
+                    aria-label="Previous page"
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-[#0b1526] transition-colors hover:bg-[#f2f5f9] disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  {getPageItems(page, pageCount).map((item, idx) =>
+                    item === "gap" ? (
+                      <span
+                        key={`gap-${idx}`}
+                        aria-hidden="true"
+                        className="w-6 text-center text-xs text-muted-foreground"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => setRequestedPage(item)}
+                        aria-label={`Page ${item}`}
+                        aria-current={item === page ? "page" : undefined}
+                        className={cn(
+                          "h-9 min-w-9 rounded-full px-2 text-xs font-medium tabular-nums transition-colors",
+                          item === page
+                            ? "bg-[#0b1526] text-white"
+                            : "text-[#1f2b4d]/80 hover:bg-[#f2f5f9]",
+                        )}
+                      >
+                        {item}
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRequestedPage(page + 1)}
+                    disabled={page >= pageCount}
+                    aria-label="Next page"
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-[#0b1526] transition-colors hover:bg-[#f2f5f9] disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </nav>
+            ) : null}
+
+            <div className="pt-2">
+              <CustomTransferCard href={customHref} />
+            </div>
           </div>
 
           {/* Right: sticky interactive photo stage + vehicle/direction configurator */}

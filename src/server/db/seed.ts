@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { seedDefaultCarouselSlides } from "./carousel-seed";
 import * as schema from "./schema";
 import type { StoredImage, TourItineraryDay } from "./schema";
 
@@ -554,6 +555,10 @@ async function seed(): Promise<void> {
       });
   }
 
+  // 7. Homepage carousel: the original four slides (skips any already present).
+  const carousel = await seedDefaultCarouselSlides(db);
+
+  console.log(`Carousel slides added: ${carousel.added.length}.`);
   console.log("Seed complete: 10 vehicles, 3 tours, 9 transfer zones, 9 transfer rates, 5 FAQs, 2 guide posts, 1 site_setting.");
 }
 

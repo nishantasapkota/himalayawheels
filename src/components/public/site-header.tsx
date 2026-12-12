@@ -161,7 +161,7 @@ export function SiteHeader() {
           />
         </Link>
 
-        {/* Right: Account + Book a vehicle CTA */}
+        {/* Right: Account + Book CTA */}
         <div className="flex items-center justify-self-end gap-3 sm:gap-5">
           <Link
             href="/account"
@@ -175,7 +175,7 @@ export function SiteHeader() {
             Account
           </Link>
           <Button asChild size="sm" className="h-10 rounded-md px-4 text-[14px] font-medium">
-            <Link href="/book">Book a vehicle</Link>
+            <Link href="/book">Book</Link>
           </Button>
 
           <div className="lg:hidden">
@@ -232,7 +232,7 @@ export function SiteHeader() {
                   <div className="pt-5">
                     <SheetClose asChild>
                       <Button asChild className="w-full rounded-md" size="lg">
-                        <Link href="/book">Book a vehicle</Link>
+                        <Link href="/book">Book</Link>
                       </Button>
                     </SheetClose>
                   </div>

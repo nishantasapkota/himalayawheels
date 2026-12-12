@@ -2,7 +2,7 @@ import { Clock, PlaneLanding, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import Image from "next/image";
-import { PublicClosingCta } from "@/components/public/public-closing-cta";
+import { SectionClosingCta } from "@/components/public/public-closing-cta";
 import {
   type GroupedCorridor,
   TransferHeroCalculator,
@@ -12,12 +12,14 @@ import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
 import { formatDurationMinutes } from "@/lib/formatters";
 import { listTransferCatalog } from "@/server/services/catalog.service";
 import { getSiteSettings } from "@/server/services/cms.service";
+import { getPageContent } from "@/server/services/site-content.service";
 
-export const metadata: Metadata = {
-  title: "Nepal Airport Transfers (KTM, Pokhara & Bhairahawa)",
-  description:
-    "Fixed-rate private airport pickups and drop-offs across Kathmandu, Pokhara, and Bhairahawa. Flight monitoring, 60 min free waiting, and AUD Stripe checkout.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const content = await getPageContent("page.airportTransfer");
+  return { title: content.metaTitle, description: content.metaDescription };
+}
+
+const HIGHLIGHT_ICONS = [PlaneLanding, Clock, ShieldCheck];
 
 async function getCachedTransferData() {
   "use cache";
@@ -60,7 +62,10 @@ function getDestinationVisual(destName: string, airportCode: string): { img: str
 }
 
 export default async function AirportTransferPage() {
-  const { catalog, settings } = await getCachedTransferData();
+  const [{ catalog, settings }, content] = await Promise.all([
+    getCachedTransferData(),
+    getPageContent("page.airportTransfer"),
+  ]);
 
   // Deduplicate rates by (airportSlug + destinationSlug) so each destination appears once
   // with interactive vehicle class options inside the configurator.
@@ -107,8 +112,9 @@ export default async function AirportTransferPage() {
       {/* Dark-alpine hero with live interactive fare calculator above the fold */}
       <section className="relative overflow-hidden bg-[#0b1526] text-white">
         <Image
-          src="/images/editorial/fleet-sedan-valley.jpg"
-          alt="Private airport transfer sedan ready in Kathmandu Valley"
+          src={content.heroImage.url}
+          alt={content.heroImage.alt}
+          unoptimized={content.heroImage.url.endsWith(".svg")}
           fill
           priority
           sizes="100vw"
@@ -127,30 +133,28 @@ export default async function AirportTransferPage() {
           <div className="grid gap-10 lg:grid-cols-12 lg:items-center lg:gap-12">
             <div className="space-y-5 lg:col-span-6">
               <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#7cc0f5]">
-                Fixed-Rate Corridors · 24/7 Same Price
+                {content.eyebrow}
               </p>
               <h1 className="font-display text-4xl font-normal leading-[1.04] tracking-[-0.025em] text-white sm:text-6xl">
-                Private airport transfers in Nepal
+                {content.heading}
               </h1>
               <p className="max-w-xl text-base leading-relaxed text-white/75 sm:text-lg">
-                Step outside Tribhuvan (KTM), Pokhara (PKR), or Bhairahawa (BWA) to a vetted local
-                driver holding your name. Zero negotiation, fixed AUD fares.
+                {content.lead}
               </p>
 
-              <div className="flex flex-wrap gap-x-6 gap-y-2.5 pt-2 text-xs font-medium text-white/85">
-                <span className="inline-flex items-center gap-2">
-                  <PlaneLanding className="h-4 w-4 text-[#7cc0f5]" aria-hidden="true" />
-                  Live flight tracking
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-[#7cc0f5]" aria-hidden="true" />
-                  60 min free arrival wait
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-[#7cc0f5]" aria-hidden="true" />
-                  Free 24h cancellation
-                </span>
-              </div>
+              {content.chips.length > 0 ? (
+                <div className="flex flex-wrap gap-x-6 gap-y-2.5 pt-2 text-xs font-medium text-white/85">
+                  {content.chips.map((chip, idx) => {
+                    const Icon = HIGHLIGHT_ICONS[idx % HIGHLIGHT_ICONS.length];
+                    return (
+                      <span key={chip} className="inline-flex items-center gap-2">
+                        <Icon className="h-4 w-4 text-[#7cc0f5]" aria-hidden="true" />
+                        {chip}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
             <div className="lg:col-span-6">
@@ -173,52 +177,27 @@ export default async function AirportTransferPage() {
       <section className="mx-auto max-w-7xl px-4 pb-16 pt-4 sm:px-6 lg:px-8">
         <div className="border-t border-black/[0.07] pt-14">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#3d8fce]">
-            Arrival Experience
+            {content.stepsEyebrow}
           </p>
           <h2 className="mt-1.5 font-display text-3xl font-normal tracking-[-0.02em] text-[#0b1526]">
-            From touchdown to your hotel door
+            {content.stepsHeading}
           </h2>
 
           <ol className="mt-8 grid gap-8 sm:grid-cols-3">
-            <li className="space-y-2">
-              <span className="font-mono text-xs font-semibold text-[#3d8fce]">01</span>
-              <h3 className="text-base font-semibold text-[#0b1526]">Flight tracked in real time</h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Add your flight number at checkout. If your flight lands early or faces a delay,
-                your driver’s arrival time shifts automatically.
-              </p>
-            </li>
-            <li className="space-y-2">
-              <span className="font-mono text-xs font-semibold text-[#3d8fce]">02</span>
-              <h3 className="text-base font-semibold text-[#0b1526]">
-                Meet outside arrivals (60 min wait)
-              </h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Take your time through visa-on-arrival and baggage claim. Your driver waits outside
-                the terminal with a printed nameboard and WhatsApp contact.
-              </p>
-            </li>
-            <li className="space-y-2">
-              <span className="font-mono text-xs font-semibold text-[#3d8fce]">03</span>
-              <h3 className="text-base font-semibold text-[#0b1526]">Fixed-rate door-to-door</h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Airport parking, tolls, and night arrivals are already included in your AUD Stripe
-                receipt — nothing extra to pay in cash.
-              </p>
-            </li>
+            {content.steps.map((step, idx) => (
+              <li key={idx} className="space-y-2">
+                <span className="font-mono text-xs font-semibold text-[#3d8fce]">
+                  {String(idx + 1).padStart(2, "0")}
+                </span>
+                <h3 className="text-base font-semibold text-[#0b1526]">{step.title}</h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">{step.body}</p>
+              </li>
+            ))}
           </ol>
         </div>
       </section>
 
-      <PublicClosingCta
-        eyebrow="One-Way & City Transfers"
-        heading="Need a one-way or inter-city transfer?"
-        body="Book fixed-price one-way transfers between Kathmandu, Nagarkot, Pokhara, Chitwan, and Lumbini — or request a custom route to any address in Nepal."
-        primaryHref="/book?service=city_transfer"
-        primaryLabel="Book city / one-way transfer"
-        secondaryHref="/flight-inquiry"
-        secondaryLabel="Airplane ticket enquiry"
-      />
+      <SectionClosingCta c={content} />
     </div>
   );
 }

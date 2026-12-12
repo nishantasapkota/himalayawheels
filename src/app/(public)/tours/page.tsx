@@ -3,17 +3,17 @@ import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import Image from "next/image";
 import Link from "next/link";
-import { PublicClosingCta } from "@/components/public/public-closing-cta";
+import { SectionClosingCta } from "@/components/public/public-closing-cta";
 import { type ExplorerTour, ToursExplorer } from "@/components/public/tours-explorer";
 import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
 import { formatAud } from "@/lib/formatters";
 import { listTours } from "@/server/services/catalog.service";
+import { getPageContent } from "@/server/services/site-content.service";
 
-export const metadata: Metadata = {
-  title: "Multi-Day Jeep Tours in Nepal",
-  description:
-    "Explore private multi-day 4WD overland tours across Pokhara, Upper Mustang, Nagarkot, and Chitwan with transparent group pricing in AUD.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const c = await getPageContent("page.tours");
+  return { title: c.metaTitle, description: c.metaDescription };
+}
 
 async function getCachedTours(): Promise<ExplorerTour[]> {
   "use cache";
@@ -49,7 +49,7 @@ async function getCachedTours(): Promise<ExplorerTour[]> {
 }
 
 export default async function ToursPage() {
-  const tours = await getCachedTours();
+  const [tours, c] = await Promise.all([getCachedTours(), getPageContent("page.tours")]);
   const [featured, ...remaining] = tours;
 
   return (
@@ -57,8 +57,9 @@ export default async function ToursPage() {
       {/* Cinematic Mustang / Himalayan hero band */}
       <section className="relative overflow-hidden bg-[#0b1526] text-white">
         <Image
-          src="/images/editorial/tour-mustang.jpg"
-          alt="Overland 4WD expedition through Upper Mustang in Nepal"
+          src={c.heroImage.url}
+          alt={c.heroImage.alt}
+          unoptimized={c.heroImage.url.endsWith(".svg")}
           fill
           priority
           sizes="100vw"
@@ -75,26 +76,25 @@ export default async function ToursPage() {
 
         <div className="relative mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#7cc0f5]">
-            Private Overland Expeditions
+            {c.eyebrow}
           </p>
           <h1 className="mt-3 max-w-3xl font-display text-4xl font-normal leading-[1.04] tracking-[-0.025em] text-white sm:text-6xl">
-            Multi-day jeep tours across the Himalaya
+            {c.heading}
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/75 sm:text-lg">
-            Priced per private vehicle and mountain driver — never per person — so your group sets
-            the pace, departure date, and scenic stops.
+            {c.lead}
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link
-              href="/book?service=custom"
+              href={c.heroCta.href}
               className="group inline-flex min-h-[46px] items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-[#0b1526] transition-all duration-150 hover:bg-[#eef4fa] active:scale-[0.97]"
             >
-              Plan a custom itinerary
+              {c.heroCta.label}
               <ArrowRight className="hover-arrow-shift h-4 w-4" aria-hidden="true" />
             </Link>
             <span className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-medium text-white/90 backdrop-blur-md">
-              Pokhara · Upper Mustang · Chitwan · Nagarkot
+              {c.heroChip}
             </span>
           </div>
         </div>
@@ -205,15 +205,7 @@ export default async function ToursPage() {
       {/* Remaining Tours in scalable filterable card grid */}
       {remaining.length > 0 ? <ToursExplorer tours={remaining} /> : null}
 
-      <PublicClosingCta
-        eyebrow="Tailored Overland"
-        heading="Want to combine Pokhara, Chitwan, or Mustang?"
-        body="Share your travel dates and places to visit — our Kathmandu dispatch team will build a private 4WD itinerary with transparent AUD pricing."
-        primaryHref="/book?service=custom"
-        primaryLabel="Build custom route"
-        secondaryHref="/vehicles"
-        secondaryLabel="Browse 4WD fleet"
-      />
+      <SectionClosingCta c={c} />
     </div>
   );
 }

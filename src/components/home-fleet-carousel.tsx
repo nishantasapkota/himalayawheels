@@ -2,24 +2,12 @@
 
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { gsap, ScrollTrigger, useGSAP } from "@/lib/gsap";
+import type { FleetCarouselItem } from "@/lib/fleet-carousel";
 import { EASE, MEDIA, SCROLL_TRIGGER } from "@/lib/motion";
 
 const AUTOPLAY_MS = 6500;
 
-export type FleetCarouselItem = {
-  key: string;
-  index: string;
-  shortName: string;
-  name: string;
-  specs: string;
-  detail: string;
-  price: string;
-  href: string;
-  bookHref: string;
-  img: string;
-  alt: string;
-  highlights: string[];
-};
+export type { FleetCarouselItem };
 
 export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -279,7 +267,7 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
       className={`hw-fc${isPlaying ? " is-playing" : ""}`}
       role="region"
       aria-roledescription="carousel"
-      aria-label="Vehicle classes with local drivers"
+      aria-label="Vehicles with local drivers"
       onMouseEnter={() => setHoverPaused(true)}
       onMouseLeave={() => setHoverPaused(false)}
       onFocusCapture={() => setHoverPaused(true)}
@@ -327,7 +315,7 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
         <div className="hw-fc__info" data-fc-scroll="info">
           <div className="hw-fc__top" data-fc-enter="info">
             <span className="hw-fc__badge">
-              {active.index} / 0{items.length} · {active.specs}
+              {active.index} / {String(items.length).padStart(2, "0")} · {active.specs}
             </span>
             <div className="hw-fc__arrows">
               <button
@@ -352,7 +340,7 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
               <button
                 type="button"
                 className="hw-fc__arrow"
-                aria-label="Previous vehicle class"
+                aria-label="Previous vehicle"
                 onClick={() => goTo(activeIndex - 1)}
               >
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
@@ -368,7 +356,7 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
               <button
                 type="button"
                 className="hw-fc__arrow"
-                aria-label="Next vehicle class"
+                aria-label="Next vehicle"
                 onClick={() => goTo(activeIndex + 1)}
               >
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
@@ -400,25 +388,25 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
 
             <div className="hw-fc__price-row" data-fc-enter="info">
               <span className="hw-fc__price">{active.price}</span>
-              <span className="hw-fc__price-note">Driver, A/C &amp; Nepal Time dispatch</span>
+              <span className="hw-fc__price-note">{active.priceNote}</span>
             </div>
 
             <div className="hw-fc__cta-row" data-fc-enter="info">
               <a className="btn btn--primary hw-fc__cta" href={active.bookHref}>
-                Book this class
+                {active.bookLabel}
                 <svg className="m-arrow" viewBox="0 0 12 12" aria-hidden="true">
                   <path className="m-arrow__stem" d="M1 6h8" />
                   <path className="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5" />
                 </svg>
               </a>
               <a className="link hw-fc__more" href={active.href}>
-                View vehicles
+                {active.moreLabel}
               </a>
             </div>
           </div>
 
           {/* Image-only sleek thumbnails anchored bottom-right */}
-          <div className="hw-fc__dock" role="tablist" aria-label="Select a vehicle class">
+          <div className="hw-fc__dock" role="tablist" aria-label="Select a vehicle">
             {items.map((item, idx) => {
               const isActive = idx === activeIndex;
               return (

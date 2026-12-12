@@ -3,7 +3,7 @@ import { account, session, user } from "./auth";
 import { auditLog } from "./audit";
 import { booking, payment, paymentRequest } from "./booking";
 import { tour, vehicle } from "./catalog";
-import { guidePost } from "./cms";
+import { fleetCarouselSlide, guidePost } from "./cms";
 import { inquiry } from "./inquiry";
 import { pricingRule, siteSetting, transferRate, transferZone } from "./pricing";
 
@@ -28,6 +28,11 @@ export const accountRelations = relations(account, ({ one }) => ({
 export const vehicleRelations = relations(vehicle, ({ many }) => ({
   bookings: many(booking),
   pricingRules: many(pricingRule),
+  carouselSlides: many(fleetCarouselSlide),
+}));
+
+export const fleetCarouselSlideRelations = relations(fleetCarouselSlide, ({ one }) => ({
+  vehicle: one(vehicle, { fields: [fleetCarouselSlide.vehicleId], references: [vehicle.id] }),
 }));
 
 export const tourRelations = relations(tour, ({ many }) => ({

@@ -2,15 +2,15 @@ import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import Image from "next/image";
 import { Suspense } from "react";
-import { PublicClosingCta } from "@/components/public/public-closing-cta";
+import { SectionClosingCta } from "@/components/public/public-closing-cta";
 import { type ExplorerVehicle, VehiclesExplorer } from "@/components/public/vehicles-explorer";
 import { listVehicles } from "@/server/services/catalog.service";
+import { getPageContent } from "@/server/services/site-content.service";
 
-export const metadata: Metadata = {
-  title: "Vehicles With Driver",
-  description:
-    "Browse chauffeur-driven sedans, 4WD jeeps, vans, buses, luxury SUVs, and electric vehicles available across Nepal in AUD.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const c = await getPageContent("page.vehicles");
+  return { title: c.metaTitle, description: c.metaDescription };
+}
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -60,14 +60,16 @@ async function VehiclesCatalogLoader({ searchParams }: { searchParams: SearchPar
   );
 }
 
-export default function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
+export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
+  const c = await getPageContent("page.vehicles");
   return (
     <div className="bg-white">
       {/* Cinematic dark-alpine hero band */}
       <section className="relative overflow-hidden bg-[#0b1526] text-white">
         <Image
-          src="/images/editorial/fleet-4wd.jpg"
-          alt="Private 4WD vehicle overlooking the Nepal Himalaya"
+          src={c.heroImage.url}
+          alt={c.heroImage.alt}
+          unoptimized={c.heroImage.url.endsWith(".svg")}
           fill
           priority
           sizes="100vw"
@@ -84,27 +86,27 @@ export default function VehiclesPage({ searchParams }: { searchParams: SearchPar
 
         <div className="relative mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#7cc0f5]">
-            Chauffeur-Driven Fleet
+            {c.eyebrow}
           </p>
           <h1 className="mt-3 max-w-3xl font-display text-4xl font-normal leading-[1.04] tracking-[-0.025em] text-white sm:text-6xl">
-            Every road in Nepal, with a local driver
+            {c.heading}
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/75 sm:text-lg">
-            Daily rates are per 24-hour block in AUD and include a vetted Nepali driver. Choose
-            quiet electric SUVs for Kathmandu Valley or high-clearance 4WDs for mountain passes.
+            {c.lead}
           </p>
 
-          <div className="mt-8 flex flex-wrap gap-2.5 text-xs font-medium text-white/90">
-            <span className="rounded-full border border-white/15 bg-white/10 px-4 py-1.5 backdrop-blur-md">
-              Licensed driver included
-            </span>
-            <span className="rounded-full border border-white/15 bg-white/10 px-4 py-1.5 backdrop-blur-md">
-              Enquiry-based · No upfront payment
-            </span>
-            <span className="rounded-full border border-white/15 bg-white/10 px-4 py-1.5 backdrop-blur-md">
-              Free cancellation 24h prior (NPT)
-            </span>
-          </div>
+          {c.chips.length > 0 ? (
+            <div className="mt-8 flex flex-wrap gap-2.5 text-xs font-medium text-white/90">
+              {c.chips.map((chip) => (
+                <span
+                  key={chip}
+                  className="rounded-full border border-white/15 bg-white/10 px-4 py-1.5 backdrop-blur-md"
+                >
+                  {chip}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -122,15 +124,7 @@ export default function VehiclesPage({ searchParams }: { searchParams: SearchPar
         <VehiclesCatalogLoader searchParams={searchParams} />
       </Suspense>
 
-      <PublicClosingCta
-        eyebrow="Custom Logistics"
-        heading="Not sure which vehicle fits your route?"
-        body="Tell us your destinations, passenger count, and luggage — our Kathmandu dispatch team will match the right chassis and driver."
-        primaryHref="/book?service=rental"
-        primaryLabel="Request vehicle quote"
-        secondaryHref="/contact"
-        secondaryLabel="Ask dispatch"
-      />
+      <SectionClosingCta c={c} />
     </div>
   );
 }

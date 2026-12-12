@@ -7,6 +7,7 @@ import { WhatsAppButton } from "@/components/public/whatsapp-button";
 import { SiteRootShell } from "@/components/site-root-shell";
 import { publicEnv } from "@/config/public-env";
 import { getSiteSettings } from "@/server/services/cms.service";
+import { getPageContent, SITE_CONTENT_TAG } from "@/server/services/site-content.service";
 
 export const metadata: Metadata = {
   metadataBase: new URL(publicEnv.NEXT_PUBLIC_APP_URL),
@@ -32,14 +33,14 @@ export const metadata: Metadata = {
 
 async function getCachedLayoutData() {
   "use cache";
-  cacheTag("site-settings");
+  cacheTag("site-settings", SITE_CONTENT_TAG);
   cacheLife("hours");
-  const settings = await getSiteSettings();
-  return { settings, copyrightYear: new Date().getFullYear() };
+  const [settings, footer] = await Promise.all([getSiteSettings(), getPageContent("global.footer")]);
+  return { settings, footer, copyrightYear: new Date().getFullYear() };
 }
 
 export default async function PublicLayout({ children }: { children: ReactNode }) {
-  const { settings, copyrightYear } = await getCachedLayoutData();
+  const { settings, footer, copyrightYear } = await getCachedLayoutData();
 
   return (
     <SiteRootShell>
@@ -50,7 +51,12 @@ export default async function PublicLayout({ children }: { children: ReactNode }
         <main id="main-content" className="flex-1">
           {children}
         </main>
-        <SiteFooter settings={settings} copyrightYear={copyrightYear} />
+        <SiteFooter
+          settings={settings}
+          copyrightYear={copyrightYear}
+          tagline={footer.tagline}
+          bottomNote={footer.bottomNote}
+        />
         <WhatsAppButton phoneNumber={settings.whatsappNumber} />
       </div>
     </SiteRootShell>

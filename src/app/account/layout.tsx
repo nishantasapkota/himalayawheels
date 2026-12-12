@@ -8,6 +8,7 @@ import { SiteHeader } from "@/components/public/site-header";
 import { SiteRootShell } from "@/components/site-root-shell";
 import { requirePageUser } from "@/server/auth/session";
 import { getSiteSettings } from "@/server/services/cms.service";
+import { getPageContent, SITE_CONTENT_TAG } from "@/server/services/site-content.service";
 import {
   countCustomerBookingsAndInquiries,
   getCustomerProfile,
@@ -83,14 +84,14 @@ function AccountShellFallback() {
 
 async function getCachedFooterData() {
   "use cache";
-  cacheTag("site-settings");
+  cacheTag("site-settings", SITE_CONTENT_TAG);
   cacheLife("hours");
-  const settings = await getSiteSettings();
-  return { settings, copyrightYear: new Date().getFullYear() };
+  const [settings, footer] = await Promise.all([getSiteSettings(), getPageContent("global.footer")]);
+  return { settings, footer, copyrightYear: new Date().getFullYear() };
 }
 
 export default async function AccountLayout({ children }: { children: ReactNode }) {
-  const { settings, copyrightYear } = await getCachedFooterData();
+  const { settings, footer, copyrightYear } = await getCachedFooterData();
 
   return (
     <SiteRootShell>
@@ -103,7 +104,12 @@ export default async function AccountLayout({ children }: { children: ReactNode 
             <AccountDashboardShell>{children}</AccountDashboardShell>
           </Suspense>
         </div>
-        <SiteFooter settings={settings} copyrightYear={copyrightYear} />
+        <SiteFooter
+          settings={settings}
+          copyrightYear={copyrightYear}
+          tagline={footer.tagline}
+          bottomNote={footer.bottomNote}
+        />
       </div>
     </SiteRootShell>
   );

@@ -6,9 +6,13 @@ import type { SiteSettingsPublic } from "@/server/services/cms.service";
 export function SiteFooter({
   settings,
   copyrightYear,
+  tagline,
+  bottomNote,
 }: {
   settings: SiteSettingsPublic;
   copyrightYear: number;
+  tagline: string;
+  bottomNote: string;
 }) {
   const whatsappHref = buildWhatsAppUrl(
     settings.whatsappNumber,
@@ -33,10 +37,7 @@ export function SiteFooter({
                 className="h-11 w-auto"
               />
             </Link>
-            <p className="max-w-sm text-sm leading-relaxed text-[#c9c2b8]">
-              Private chauffeur-driven vehicles, fixed-rate Nepal airport transfers, and curated
-              Himalayan overland tours. Priced transparently in AUD and operated on Nepal Time.
-            </p>
+            <p className="max-w-sm text-sm leading-relaxed text-[#c9c2b8]">{tagline}</p>
           </div>
 
           <div className="md:col-span-2">
@@ -137,7 +138,7 @@ export function SiteFooter({
 
         <div className="mt-14 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 text-xs text-[#9b948a] sm:flex-row sm:items-center">
           <p>© {copyrightYear} Himalaya Wheels. All rights reserved.</p>
-          <p>Secured in AUD via Stripe Checkout · Nepal Time (UTC+05:45)</p>
+          <p>{bottomNote}</p>
         </div>
       </div>
     </footer>

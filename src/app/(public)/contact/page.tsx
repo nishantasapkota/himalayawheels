@@ -5,12 +5,12 @@ import Link from "next/link";
 import { ContactForm } from "@/components/forms/contact-form";
 import { buildWhatsAppUrl } from "@/lib/formatters";
 import { getSiteSettings } from "@/server/services/cms.service";
+import { getPageContent } from "@/server/services/site-content.service";
 
-export const metadata: Metadata = {
-  title: "Contact Us",
-  description:
-    "Get in touch with Himalaya Wheels for Nepal vehicle bookings, custom itineraries, or domestic flight inquiries.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const c = await getPageContent("page.contact");
+  return { title: c.metaTitle, description: c.metaDescription };
+}
 
 async function getCachedSettings() {
   "use cache";
@@ -20,7 +20,7 @@ async function getCachedSettings() {
 }
 
 export default async function ContactPage() {
-  const settings = await getCachedSettings();
+  const [settings, c] = await Promise.all([getCachedSettings(), getPageContent("page.contact")]);
   const whatsappHref = buildWhatsAppUrl(
     settings.whatsappNumber,
     "Hi Himalaya Wheels, I have an enquiry about Nepal transport.",
@@ -40,14 +40,13 @@ export default async function ContactPage() {
               <div>
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] px-3 py-1 text-[11px] font-medium text-white/85">
                   <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
-                  Dispatch active · NPT (UTC+05:45)
+                  {c.badge}
                 </div>
                 <h1 className="mt-4 font-display text-4xl font-normal leading-[1.06] tracking-[-0.025em] text-white">
-                  Contact Himalaya Wheels
+                  {c.heading}
                 </h1>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Advice on mountain 4WDs, multi-day overland routes, or coordinating airport
-                  pickups for family arriving in Nepal.
+                  {c.lead}
                 </p>
               </div>
 
@@ -97,9 +96,7 @@ export default async function ContactPage() {
                   <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#7cc0f5]" aria-hidden="true" />
                   <div>
                     <dt className="text-[11px] uppercase tracking-[0.12em] text-white/50">Hours</dt>
-                    <dd className="mt-0.5 text-white/90">
-                      Daily 08:00 – 19:00 Nepal Time (24/7 for active pickups)
-                    </dd>
+                    <dd className="mt-0.5 text-white/90">{c.hours}</dd>
                   </div>
                 </div>
               </dl>
@@ -128,13 +125,13 @@ export default async function ContactPage() {
           {/* Right: Airy pure-white form canvas */}
           <div className="rounded-[28px] bg-[#f7f9fc] p-7 sm:p-10 lg:col-span-7">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#3d8fce]">
-              Direct Message
+              {c.formEyebrow}
             </p>
             <h2 className="mt-1.5 font-display text-3xl font-normal tracking-[-0.02em] text-[#0b1526]">
-              Send a message to dispatch
+              {c.formHeading}
             </h2>
             <p className="mt-2 mb-8 text-sm text-muted-foreground">
-              We reply within a few hours during Nepal Time dispatch hours.
+              {c.formLead}
             </p>
             <ContactForm />
           </div>
