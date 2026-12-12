@@ -1140,6 +1140,10 @@ export async function adminUpsertGuide(
     .map((s) => s.trim())
     .filter(Boolean);
   const publishedAt = input.status === "published" ? new Date() : null;
+  // An empty upload field clears the cover, so the public page falls back to a topic photo.
+  const coverImage = input.coverImageUrl
+    ? { url: input.coverImageUrl, alt: input.coverImageAlt || input.title }
+    : null;
 
   if (input.id) {
     await db
@@ -1149,6 +1153,7 @@ export async function adminUpsertGuide(
         title: input.title,
         excerpt: input.excerpt,
         body: input.body,
+        coverImage,
         tags,
         status: input.status,
         ...(publishedAt ? { publishedAt } : {}),
@@ -1171,6 +1176,7 @@ export async function adminUpsertGuide(
       title: input.title,
       excerpt: input.excerpt,
       body: input.body,
+      coverImage,
       tags,
       status: input.status,
       publishedAt,

@@ -48,3 +48,31 @@ export function getTourCoverImage(tour: {
         : "/images/editorial/hero-himalaya-road.jpg";
   return { url, alt: tour.title };
 }
+
+/** Cover paths the guide pages will render; anything else (e.g. seeded line art) falls back. */
+export function isGuideCoverPhoto(url: string | null | undefined): url is string {
+  return (
+    !!url &&
+    (url.startsWith("/assets/") || url.startsWith("/images/editorial/") || url.startsWith("/uploads/"))
+  );
+}
+
+/**
+ * The photo to show for a travel-guide post: its cover image when one has been set in the CMS,
+ * otherwise a topic photo picked from the slug and tags.
+ */
+export function getGuideCoverImage(post: {
+  slug: string;
+  title: string;
+  tags: string[];
+  coverImage: { url: string; alt: string } | null;
+}): { url: string; alt: string } {
+  if (post.coverImage && isGuideCoverPhoto(post.coverImage.url)) {
+    return { url: post.coverImage.url, alt: post.coverImage.alt?.trim() || post.title };
+  }
+  const key = `${post.slug} ${post.tags.join(" ")}`.toLowerCase();
+  if (key.includes("airport") || key.includes("kathmandu")) {
+    return { url: "/assets/img/photo-f103068772-960.jpg", alt: post.title };
+  }
+  return { url: "/assets/img/editorial-fleet-4wd.jpg", alt: post.title };
+}

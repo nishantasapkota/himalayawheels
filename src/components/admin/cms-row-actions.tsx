@@ -5,10 +5,12 @@ import { useState } from "react";
 import { upsertFaqAction, upsertGuideAction } from "@/app/admin/actions";
 import { AdminActionForm } from "@/components/admin/admin-action-form";
 import { AdminDrawer } from "@/components/admin/admin-drawer";
+import { ImageUploadField } from "@/components/admin/image-upload-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isGuideCoverPhoto } from "@/lib/catalog-images";
 import type { GuidePostStatus } from "@/lib/constants";
 
 export type AdminFaqItem = {
@@ -28,6 +30,7 @@ export type AdminGuideItem = {
   body: string;
   tags: string[];
   status: GuidePostStatus;
+  coverImage: { url: string; alt: string } | null;
 };
 
 export function FaqRowActions({ faq }: { faq: AdminFaqItem }) {
@@ -140,6 +143,7 @@ export function FaqRowActions({ faq }: { faq: AdminFaqItem }) {
 }
 
 export function GuideRowActions({ guide }: { guide: AdminGuideItem }) {
+  const cover = guide.coverImage && isGuideCoverPhoto(guide.coverImage.url) ? guide.coverImage : null;
   const [mode, setMode] = useState<"closed" | "view" | "edit">("closed");
 
   return (
@@ -225,6 +229,21 @@ export function GuideRowActions({ guide }: { guide: AdminGuideItem }) {
                 name="excerpt"
                 required
                 defaultValue={guide.excerpt}
+              />
+            </div>
+            <ImageUploadField
+              folder="guides"
+              name="coverImageUrl"
+              defaultValue={cover?.url ?? ""}
+            />
+            <div className="space-y-1.5">
+              <Label htmlFor={`eg-cover-alt-${guide.id}`}>Cover image description (alt text)</Label>
+              <Input
+                id={`eg-cover-alt-${guide.id}`}
+                name="coverImageAlt"
+                maxLength={200}
+                placeholder="Defaults to the post title"
+                defaultValue={cover?.alt ?? ""}
               />
             </div>
             <div className="space-y-1.5">
