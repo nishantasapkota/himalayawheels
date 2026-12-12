@@ -458,6 +458,8 @@ export async function upsertGuideAction(formData: FormData): Promise<ActionResul
       body: formData.get("body"),
       tagsText: formData.get("tagsText") || undefined,
       status: formData.get("status") || "draft",
+      coverImageUrl: formData.get("coverImageUrl") || undefined,
+      coverImageAlt: formData.get("coverImageAlt") || undefined,
     });
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid guide article." };

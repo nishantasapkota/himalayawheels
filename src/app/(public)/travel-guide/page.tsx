@@ -4,6 +4,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import Image from "next/image";
 import Link from "next/link";
 import { DefaultClosingCta } from "@/components/public/public-closing-cta";
+import { getGuideCoverImage } from "@/lib/catalog-images";
 import { formatNepalDate } from "@/lib/formatters";
 import { listPublishedGuides } from "@/server/services/cms.service";
 import { getPageContent } from "@/server/services/site-content.service";
@@ -20,31 +21,10 @@ async function getCachedGuides() {
   return listPublishedGuides();
 }
 
-function resolveGuideCover(post: {
-  slug: string;
-  title: string;
-  tags: string[];
-  coverImage: { url: string; alt: string } | null;
-}): { url: string; alt: string } {
-  if (
-    post.coverImage &&
-    (post.coverImage.url.startsWith("/assets/") ||
-      post.coverImage.url.startsWith("/images/editorial/") ||
-      post.coverImage.url.startsWith("/uploads/"))
-  ) {
-    return post.coverImage;
-  }
-  const key = `${post.slug} ${post.tags.join(" ")}`.toLowerCase();
-  if (key.includes("airport") || key.includes("kathmandu")) {
-    return { url: "/assets/img/photo-f103068772-960.jpg", alt: post.title };
-  }
-  return { url: "/assets/img/editorial-fleet-4wd.jpg", alt: post.title };
-}
-
 export default async function TravelGuidePage() {
   const [guides, c] = await Promise.all([getCachedGuides(), getPageContent("page.travelGuide")]);
   const [lead, ...rest] = guides;
-  const leadCover = lead ? resolveGuideCover(lead) : null;
+  const leadCover = lead ? getGuideCoverImage(lead) : null;
 
   return (
     <div className="bg-white">
@@ -121,7 +101,7 @@ export default async function TravelGuidePage() {
         {rest.length > 0 ? (
           <div className="mt-16 grid gap-x-10 gap-y-14 border-t border-black/[0.07] pt-14 md:grid-cols-2">
             {rest.map((post) => {
-              const cover = resolveGuideCover(post);
+              const cover = getGuideCoverImage(post);
               return (
                 <article key={post.id} className="group flex flex-col">
                   <Link

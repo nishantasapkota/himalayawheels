@@ -223,6 +223,8 @@ export const adminGuideInputSchema = z.object({
   body: z.string().trim().min(20).max(20_000),
   tagsText: z.string().trim().max(300).optional(),
   status: z.enum(GUIDE_POST_STATUSES).default("draft"),
+  coverImageUrl: sitePathImageSchema.optional(),
+  coverImageAlt: z.string().trim().max(200).optional(),
 });
 
 const optionalText = (max: number) =>

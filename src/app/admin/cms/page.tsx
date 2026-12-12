@@ -18,6 +18,7 @@ import {
   AdminPageSkeleton,
 } from "@/components/admin/admin-ui";
 import { FaqRowActions, GuideRowActions } from "@/components/admin/cms-row-actions";
+import { ImageUploadField } from "@/components/admin/image-upload-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -169,6 +170,17 @@ async function CmsAdminContent({ searchParams }: { searchParams: SearchParams })
               <div className="space-y-1.5">
                 <Label htmlFor="g-excerpt">Excerpt</Label>
                 <input id="g-excerpt" name="excerpt" required className={`${ADMIN_INPUT_CLASS} w-full`} />
+              </div>
+              <ImageUploadField folder="guides" name="coverImageUrl" />
+              <div className="space-y-1.5">
+                <Label htmlFor="g-cover-alt">Cover image description (alt text)</Label>
+                <input
+                  id="g-cover-alt"
+                  name="coverImageAlt"
+                  maxLength={200}
+                  placeholder="Defaults to the post title"
+                  className={`${ADMIN_INPUT_CLASS} w-full`}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="g-body">Body (Markdown: ## headings, paragraphs, - lists)</Label>
@@ -357,6 +369,7 @@ async function CmsAdminContent({ searchParams }: { searchParams: SearchParams })
                         body: g.body,
                         tags: g.tags,
                         status: g.status,
+                        coverImage: g.coverImage,
                       }}
                     />
                   </td>

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PublicClosingCta } from "@/components/public/public-closing-cta";
 import { SafeMarkdown } from "@/components/public/safe-markdown";
+import { getGuideCoverImage } from "@/lib/catalog-images";
 import { formatNepalDate } from "@/lib/formatters";
 import { getPublishedGuideBySlug, listPublishedGuides } from "@/server/services/cms.service";
 import { slugParamSchema } from "@/server/validators/catalog";
@@ -57,16 +58,7 @@ export default async function TravelGuideArticlePage({
   const post = await getCachedGuide(parsed.data);
   if (!post) notFound();
 
-  const coverUrl =
-    post.coverImage &&
-    (post.coverImage.url.startsWith("/assets/") ||
-      post.coverImage.url.startsWith("/images/editorial/") ||
-      post.coverImage.url.startsWith("/uploads/"))
-      ? post.coverImage.url
-      : `${post.slug} ${post.tags.join(" ")}`.toLowerCase().includes("airport") ||
-          `${post.slug} ${post.tags.join(" ")}`.toLowerCase().includes("kathmandu")
-        ? "/assets/img/photo-f103068772-960.jpg"
-        : "/assets/img/editorial-fleet-4wd.jpg";
+  const cover = getGuideCoverImage(post);
 
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
@@ -102,8 +94,8 @@ export default async function TravelGuideArticlePage({
 
       <div className="relative mt-8 aspect-[16/9] overflow-hidden rounded-2xl bg-secondary ring-1 ring-black/[0.06]">
         <Image
-          src={coverUrl}
-          alt={post.coverImage?.alt ?? post.title}
+          src={cover.url}
+          alt={cover.alt}
           fill
           priority
           sizes="(max-width: 768px) 100vw, 768px"
