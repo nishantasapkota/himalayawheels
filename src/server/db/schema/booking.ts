@@ -38,6 +38,8 @@ export type PricingSnapshot = {
   totalCents: number;
   depositCents: number;
   computedAt: string;
+  /** Binds an inquiry booking to the exact quotation version it was created from. */
+  quotedAt?: string;
 };
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });

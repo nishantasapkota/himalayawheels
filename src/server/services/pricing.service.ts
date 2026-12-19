@@ -3,6 +3,7 @@ import { and, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   getCityTransferRoute,
   PRICING_RULES_ENABLED,
+  type DriverOption,
   type DrivingArea,
   type PaymentMode,
   type PricingRuleScope,
@@ -137,6 +138,7 @@ export function calculateRentalPrice(params: {
   startAt: Date;
   endAt: Date;
   drivingArea: DrivingArea;
+  driverOption?: DriverOption;
   outsideValleySurchargePercent: number;
   paymentMode: PaymentMode;
   depositPercent: number;
@@ -145,9 +147,10 @@ export function calculateRentalPrice(params: {
 }): PricingSnapshot {
   const days = computeRentalDays(params.startAt, params.endAt);
   const baseTotal = params.dailyPriceCents * days;
+  const driverSuffix = params.driverOption === "self_drive" ? "self-drive" : "driver included";
   const lines: PricingSnapshot["lines"] = [
     {
-      label: `${params.vehicleName} (driver included)`,
+      label: `${params.vehicleName} (${driverSuffix})`,
       quantity: days,
       unitCents: params.dailyPriceCents,
       totalCents: baseTotal,
@@ -434,6 +437,9 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
     if (!vehicle) {
       throw new Error("Selected vehicle is not available.");
     }
+    if (input.driverOption === "self_drive" && !vehicle.allowSelfDrive) {
+      throw new Error(`Self-drive is not available for ${vehicle.name}.`);
+    }
 
     const snapshot = calculateRentalPrice({
       vehicleName: vehicle.name,
@@ -443,6 +449,7 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       startAt,
       endAt,
       drivingArea: input.drivingArea,
+      driverOption: input.driverOption,
       outsideValleySurchargePercent: settings.outsideValleySurchargePercent,
       paymentMode: settings.paymentMode,
       depositPercent: settings.depositPercent,
@@ -460,7 +467,9 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       startAt,
       endAt,
       lineItemName: `${vehicle.name} — Nepal Vehicle Hire`,
-      lineItemDescription: `${snapshot.lines[0].quantity} day(s) with driver (${input.drivingArea.replace("_", " ")})`,
+      lineItemDescription: `${snapshot.lines[0].quantity} day(s) ${
+        input.driverOption === "self_drive" ? "self-drive" : "with driver"
+      } (${input.drivingArea.replace("_", " ")})`,
       resolvedVehicleId: vehicle.id,
       resolvedTourId: null,
       resolvedAirportCode: null,

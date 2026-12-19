@@ -13,7 +13,12 @@ import {
   sendBookingConfirmationEmails,
   type BookingConfirmationEmailData,
 } from "@/server/services/email.service";
+import { emailHasAccount } from "@/server/services/account-lookup.service";
 import { createAdminNotification } from "@/server/services/notification.service";
+import {
+  applyChargeRefundTotal,
+  findBookingIdForPaymentIntent,
+} from "@/server/services/refund-ledger";
 
 export type WebhookHandlingResult = {
   processed: boolean;
@@ -36,10 +41,21 @@ export type WebhookHandlingResult = {
  *    recorded and staff are alerted to refund; NO confirmation email is sent.
  * - `invalid`: the session does not belong to this booking / payment request.
  */
+/**
+ * - `overpaid`: the payment takes the booking past its total (e.g. two payment links paid).
+ * - `quote_withdrawn`: a quote checkout was paid after staff closed, reopened or re-quoted the enquiry.
+ */
+export type NeedsReviewReason = "overpaid" | "quote_withdrawn";
+
 export type ConfirmCheckoutOutcome =
   | { kind: "confirmed"; email: BookingConfirmationEmailData }
   | { kind: "already_recorded" }
-  | { kind: "needs_review"; reference: string }
+  | {
+      kind: "needs_review";
+      reference: string;
+      /** Why a payment on a still-active booking was not accepted. */
+      reason?: NeedsReviewReason;
+    }
   | { kind: "invalid" }
   | { kind: "booking_not_found" };
 
@@ -77,6 +93,13 @@ export interface WebhookPersistence {
     amountRefundedDeltaCents: number;
     totalChargeRefundedCents: number;
   }): Promise<void>;
+  /** A refund Stripe accepted earlier has failed: the customer did not get the money. */
+  alertRefundFailed?(params: {
+    paymentIntentId: string | null;
+    bookingIdHint: string | null;
+    amountCents: number;
+    failureReason: string | null;
+  }): Promise<void>;
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -85,9 +108,55 @@ function isPgUniqueViolation(err: unknown): boolean {
   return record.code === "23505" || record.cause?.code === "23505";
 }
 
+/**
+ * A payment that takes a booking past its total, e.g. the customer paid an old payment link
+ * and its replacement. The money is recorded but must be refunded. Only the payment that
+ * overpays is flagged, so staff are asked to refund exactly the extra amount.
+ */
+export function isOverpayment(params: {
+  amountPaidCents: number;
+  totalCents: number;
+  amountCents: number;
+}): boolean {
+  return params.amountPaidCents + params.amountCents > params.totalCents;
+}
+
+/**
+ * Returns true when an inquiry-backed booking no longer matches the inquiry's live quotation
+ * (e.g. staff closed, re-opened, or re-quoted the inquiry after this checkout started).
+ */
+export function isQuoteBookingSuperseded(
+  booking: {
+    totalCents: number;
+    pricingSnapshot: { quotedAt?: string };
+  },
+  inquiry:
+    | {
+        status: string;
+        quotation: { amountCents: number; quotedAt: string } | null;
+      }
+    | undefined,
+): boolean {
+  if (!inquiry || inquiry.status !== "quoted") return true;
+  if (!inquiry.quotation) return Boolean(booking.pricingSnapshot.quotedAt);
+  if (booking.totalCents !== inquiry.quotation.amountCents) return true;
+  if (
+    booking.pricingSnapshot.quotedAt &&
+    booking.pricingSnapshot.quotedAt !== inquiry.quotation.quotedAt
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** A Checkout Session may only fulfil a booking once Stripe reports it paid, in AUD. */
-export function isFulfillableCheckoutSession(session: Stripe.Checkout.Session): boolean {
-  return session.payment_status === "paid" && session.currency?.toLowerCase() === "aud";
+export function isFulfillableCheckoutSession(
+  session: Stripe.Checkout.Session,
+): boolean {
+  return (
+    session.payment_status === "paid" &&
+    session.currency?.toLowerCase() === "aud"
+  );
 }
 
 const defaultPersistence: WebhookPersistence = {
@@ -103,142 +172,231 @@ const defaultPersistence: WebhookPersistence = {
   async confirmCheckoutSession(params) {
     let outcome: ConfirmCheckoutOutcome;
     try {
-      outcome = await db.transaction(async (tx): Promise<ConfirmCheckoutOutcome> => {
-        // Row lock serialises the webhook (evt_...) and success-page reconcile (reconcile:cs_...)
-        // paths so the same payment can never be applied twice.
-        const [existing] = await tx
-          .select()
-          .from(schema.booking)
-          .where(eq(schema.booking.id, params.bookingId))
-          .limit(1)
-          .for("update");
-
-        if (!existing) return { kind: "booking_not_found" };
-
-        // The session must be one WE created for this booking (or its payment request).
-        let paymentRequest: typeof schema.paymentRequest.$inferSelect | undefined;
-        if (params.paymentRequestId) {
-          [paymentRequest] = await tx
+      outcome = await db.transaction(
+        async (tx): Promise<ConfirmCheckoutOutcome> => {
+          // Row lock serialises the webhook (evt_...) and success-page reconcile (reconcile:cs_...)
+          // paths so the same payment can never be applied twice.
+          const [existing] = await tx
             .select()
-            .from(schema.paymentRequest)
-            .where(
-              and(
-                eq(schema.paymentRequest.id, params.paymentRequestId),
-                eq(schema.paymentRequest.bookingId, existing.id),
-              ),
-            )
+            .from(schema.booking)
+            .where(eq(schema.booking.id, params.bookingId))
             .limit(1)
             .for("update");
-          if (!paymentRequest || paymentRequest.stripeCheckoutSessionId !== params.sessionId) {
+
+          if (!existing) return { kind: "booking_not_found" };
+
+          // The session must be one WE created for this booking (or its payment request).
+          let paymentRequest:
+            typeof schema.paymentRequest.$inferSelect | undefined;
+          if (params.paymentRequestId) {
+            [paymentRequest] = await tx
+              .select()
+              .from(schema.paymentRequest)
+              .where(
+                and(
+                  eq(schema.paymentRequest.id, params.paymentRequestId),
+                  eq(schema.paymentRequest.bookingId, existing.id),
+                ),
+              )
+              .limit(1)
+              .for("update");
+            if (
+              !paymentRequest ||
+              paymentRequest.stripeCheckoutSessionId !== params.sessionId
+            ) {
+              return { kind: "invalid" };
+            }
+          } else if (existing.stripeCheckoutSessionId !== params.sessionId) {
             return { kind: "invalid" };
           }
-        } else if (existing.stripeCheckoutSessionId !== params.sessionId) {
-          return { kind: "invalid" };
-        }
 
-        const objectId = params.paymentIntentId ?? params.sessionId;
-        const [alreadyRecorded] = await tx
-          .select({ id: schema.payment.id })
-          .from(schema.payment)
-          .where(
-            and(
-              eq(schema.payment.bookingId, existing.id),
-              eq(schema.payment.stripeObjectId, objectId),
-              eq(schema.payment.status, "succeeded"),
-              ne(schema.payment.type, "refund"),
-            ),
-          )
-          .limit(1);
-        if (alreadyRecorded) return { kind: "already_recorded" };
+          const objectId = params.paymentIntentId ?? params.sessionId;
+          const [alreadyRecorded] = await tx
+            .select({ id: schema.payment.id })
+            .from(schema.payment)
+            .where(
+              and(
+                eq(schema.payment.bookingId, existing.id),
+                eq(schema.payment.stripeObjectId, objectId),
+                eq(schema.payment.status, "succeeded"),
+                ne(schema.payment.type, "refund"),
+              ),
+            )
+            .limit(1);
+          if (alreadyRecorded) return { kind: "already_recorded" };
 
-        // Money has been captured by Stripe: always record it, whatever we decide below.
-        await tx.insert(schema.payment).values({
-          bookingId: existing.id,
-          stripeEventId: params.eventId,
-          stripeObjectId: objectId,
-          type: params.paymentType,
-          amountCents: params.amountTotalCents,
-          status: "succeeded",
-          rawEventType: params.eventType,
-        });
+          // Money has been captured by Stripe: always record it, whatever we decide below.
+          await tx.insert(schema.payment).values({
+            bookingId: existing.id,
+            stripeEventId: params.eventId,
+            stripeObjectId: objectId,
+            type: params.paymentType,
+            amountCents: params.amountTotalCents,
+            status: "succeeded",
+            rawEventType: params.eventType,
+          });
 
-        const newPaid = existing.amountPaidCents + params.amountTotalCents;
-        const paymentIntentId = params.paymentIntentId ?? existing.stripePaymentIntentId;
+          const newPaid = existing.amountPaidCents + params.amountTotalCents;
+          const paymentIntentId =
+            params.paymentIntentId ?? existing.stripePaymentIntentId;
 
-        if (paymentRequest) {
-          await tx
-            .update(schema.paymentRequest)
-            .set({ status: "paid", paidAt: new Date() })
-            .where(eq(schema.paymentRequest.id, paymentRequest.id));
-        }
-
-        // Decide whether the booking can still be honoured.
-        let honoured = false;
-        if (existing.status === "pending_payment" || existing.status === "confirmed" || existing.status === "completed") {
-          honoured = true;
-        } else if (existing.status === "expired" && !paymentRequest) {
-          // The customer paid inside Stripe's session window but the unpaid booking was expired before the
-          // webhook arrived. Re-confirm it: vehicles are never fully booked (partner rentals
-          // cover overflow), so the only conflict left is another booking for the same quote.
-          try {
-            await tx.transaction(async (sp) => {
-              await sp
-                .update(schema.booking)
-                .set({ status: "confirmed", expiresAt: null })
-                .where(eq(schema.booking.id, existing.id));
-            });
-            honoured = true;
-          } catch (err) {
-            // 23505: another booking now owns the quoted inquiry.
-            if (!isPgUniqueViolation(err)) throw err;
+          if (paymentRequest) {
+            await tx
+              .update(schema.paymentRequest)
+              .set({ status: "paid", paidAt: new Date() })
+              .where(eq(schema.paymentRequest.id, paymentRequest.id));
           }
-        }
 
-        if (!honoured) {
+          // Checks that can stop this payment from confirming anything. They run before any
+          // status change, so a flagged payment never leaves the booking confirmed.
+          const overpaid = isOverpayment({
+            amountPaidCents: existing.amountPaidCents,
+            totalCents: existing.totalCents,
+            amountCents: params.amountTotalCents,
+          });
+          let quoteWithdrawn = false;
+          if (
+            existing.inquiryId &&
+            !paymentRequest &&
+            (existing.status === "pending_payment" ||
+              existing.status === "expired")
+          ) {
+            // Staff closed, reopened or re-quoted the enquiry after this checkout opened.
+            const [inquiry] = await tx
+              .select({
+                status: schema.inquiry.status,
+                quotation: schema.inquiry.quotation,
+              })
+              .from(schema.inquiry)
+              .where(eq(schema.inquiry.id, existing.inquiryId))
+              .limit(1)
+              .for("update");
+            quoteWithdrawn = isQuoteBookingSuperseded(existing, inquiry);
+          }
+          const flagged: NeedsReviewReason | undefined = overpaid
+            ? "overpaid"
+            : quoteWithdrawn
+              ? "quote_withdrawn"
+              : undefined;
+
+          // Decide whether the booking can still be honoured.
+          let honoured = false;
+          if (flagged) {
+            honoured = false;
+          } else if (
+            existing.status === "pending_payment" ||
+            existing.status === "confirmed" ||
+            existing.status === "completed"
+          ) {
+            honoured = true;
+          } else if (existing.status === "expired" && !paymentRequest) {
+            // The customer paid inside Stripe's session window but the unpaid booking was expired before the
+            // webhook arrived. Re-confirm it: vehicles are never fully booked (partner rentals
+            // cover overflow), so the only conflict left is another booking for the same quote.
+            try {
+              await tx.transaction(async (sp) => {
+                await sp
+                  .update(schema.booking)
+                  .set({ status: "confirmed", expiresAt: null })
+                  .where(eq(schema.booking.id, existing.id));
+              });
+              honoured = true;
+            } catch (err) {
+              // 23505: another booking now owns the quoted inquiry.
+              if (!isPgUniqueViolation(err)) throw err;
+            }
+          }
+
+          if (!honoured) {
+            await tx
+              .update(schema.booking)
+              .set({
+                amountPaidCents: newPaid,
+                stripePaymentIntentId: paymentIntentId,
+              })
+              .where(eq(schema.booking.id, existing.id));
+            return {
+              kind: "needs_review",
+              reference: existing.reference,
+              ...(flagged ? { reason: flagged } : {}),
+            };
+          }
+
+          const confirmedAt = existing.confirmedAt ?? new Date();
+
           await tx
             .update(schema.booking)
-            .set({ amountPaidCents: newPaid, stripePaymentIntentId: paymentIntentId })
+            .set({
+              status:
+                existing.status === "completed" ? "completed" : "confirmed",
+              confirmedAt,
+              expiresAt: null,
+              amountPaidCents: newPaid,
+              stripePaymentIntentId: paymentIntentId,
+            })
             .where(eq(schema.booking.id, existing.id));
-          return { kind: "needs_review", reference: existing.reference };
-        }
 
-        await tx
-          .update(schema.booking)
-          .set({
-            status: existing.status === "completed" ? "completed" : "confirmed",
-            confirmedAt: existing.confirmedAt ?? new Date(),
-            expiresAt: null,
-            amountPaidCents: newPaid,
-            stripePaymentIntentId: paymentIntentId,
-          })
-          .where(eq(schema.booking.id, existing.id));
+          if (existing.inquiryId) {
+            await tx
+              .update(schema.inquiry)
+              .set({ status: "converted" })
+              .where(eq(schema.inquiry.id, existing.inquiryId));
+          }
 
-        if (existing.inquiryId) {
-          await tx
-            .update(schema.inquiry)
-            .set({ status: "converted" })
-            .where(eq(schema.inquiry.id, existing.inquiryId));
-        }
+          let vehicleName: string | null = null;
+          if (existing.vehicleId) {
+            const [veh] = await tx
+              .select({ name: schema.vehicle.name })
+              .from(schema.vehicle)
+              .where(eq(schema.vehicle.id, existing.vehicleId))
+              .limit(1);
+            vehicleName = veh?.name ?? null;
+          }
 
-        const rawToken = deriveGuestAccessToken(existing.id, existing.reference);
-        return {
-          kind: "confirmed",
-          email: {
-            reference: existing.reference,
-            customerName: existing.customerName,
-            customerEmail: existing.customerEmail,
-            customerPhone: existing.customerPhone,
-            serviceType: existing.serviceType,
-            pickupLocation: existing.pickupLocation,
-            dropoffLocation: existing.dropoffLocation,
-            startAt: existing.startAt,
-            endAt: existing.endAt,
-            totalCents: existing.totalCents,
-            amountPaidCents: newPaid,
-            secureBookingUrl: buildSecureBookingUrl(existing.reference, rawToken),
-          },
-        };
-      });
+          let tourTitle: string | null = null;
+          if (existing.tourId) {
+            const [tourRow] = await tx
+              .select({ title: schema.tour.title })
+              .from(schema.tour)
+              .where(eq(schema.tour.id, existing.tourId))
+              .limit(1);
+            tourTitle = tourRow?.title ?? null;
+          }
+
+          const rawToken = deriveGuestAccessToken(
+            existing.id,
+            existing.reference,
+          );
+          return {
+            kind: "confirmed",
+            email: {
+              reference: existing.reference,
+              customerName: existing.customerName,
+              customerEmail: existing.customerEmail,
+              customerPhone: existing.customerPhone,
+              serviceType: existing.serviceType,
+              pickupLocation: existing.pickupLocation,
+              dropoffLocation: existing.dropoffLocation,
+              startAt: existing.startAt,
+              endAt: existing.endAt,
+              totalCents: existing.totalCents,
+              amountPaidCents: newPaid,
+              secureBookingUrl: buildSecureBookingUrl(
+                existing.reference,
+                rawToken,
+              ),
+              customerHasAccount: true,
+              passengers: existing.passengers,
+              paymentMode: existing.paymentMode,
+              confirmedAt,
+              vehicleName,
+              tourTitle,
+              notes: existing.notes,
+              pricingSnapshot: existing.pricingSnapshot,
+            },
+          };
+        },
+      );
     } catch (err) {
       // Backstop for the (booking_id, stripe_object_id) unique index: a concurrent path won.
       if (isPgUniqueViolation(err)) return { kind: "already_recorded" };
@@ -246,6 +404,9 @@ const defaultPersistence: WebhookPersistence = {
     }
 
     if (outcome.kind === "confirmed") {
+      outcome.email.customerHasAccount = await emailHasAccount(
+        outcome.email.customerEmail,
+      );
       await createAdminNotification({
         type: "booking_confirmed",
         title: `Payment confirmed: ${outcome.email.reference}`,
@@ -256,7 +417,12 @@ const defaultPersistence: WebhookPersistence = {
       await createAdminNotification({
         type: "payment_needs_review",
         title: `Refund required: ${outcome.reference}`,
-        body: `${formatAud(params.amountTotalCents)} was paid for a booking that is no longer active (cancelled, refunded or its slot was re-booked). Review and refund in Stripe.`,
+        body:
+          outcome.reason === "overpaid"
+            ? `${formatAud(params.amountTotalCents)} was paid after this booking was already fully paid (for example, two payment links were both paid). Refund this extra payment in Stripe.`
+            : outcome.reason === "quote_withdrawn"
+              ? `${formatAud(params.amountTotalCents)} was paid on a quotation checkout after the enquiry was closed or re-quoted. Review it: refund in Stripe, or confirm the booking if you still want it.`
+              : `${formatAud(params.amountTotalCents)} was paid for a booking that is no longer active (cancelled, refunded or its slot was re-booked). Review and refund in Stripe.`,
         href: `/admin/bookings?q=${encodeURIComponent(outcome.reference)}`,
       });
     }
@@ -273,7 +439,10 @@ const defaultPersistence: WebhookPersistence = {
             and(
               eq(schema.paymentRequest.id, params.paymentRequestId),
               eq(schema.paymentRequest.status, "open"),
-              eq(schema.paymentRequest.stripeCheckoutSessionId, params.sessionId),
+              eq(
+                schema.paymentRequest.stripeCheckoutSessionId,
+                params.sessionId,
+              ),
             ),
           );
         return;
@@ -293,7 +462,9 @@ const defaultPersistence: WebhookPersistence = {
   },
 
   async releaseEvent(eventId) {
-    await db.delete(schema.stripeWebhookEvent).where(eq(schema.stripeWebhookEvent.id, eventId));
+    await db
+      .delete(schema.stripeWebhookEvent)
+      .where(eq(schema.stripeWebhookEvent.id, eventId));
   },
 
   async recordFailedPayment(params) {
@@ -311,49 +482,60 @@ const defaultPersistence: WebhookPersistence = {
       .onConflictDoNothing({ target: schema.payment.stripeEventId });
   },
 
+  alertRefundFailed: (params) => alertRefundFailedDefault(params),
+
   async recordRefund(params) {
     await db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select()
-        .from(schema.booking)
-        .where(eq(schema.booking.stripePaymentIntentId, params.paymentIntentId))
-        .limit(1);
-
-      if (!existing) return;
-
-      const refundedNow = Math.min(
-        existing.amountPaidCents,
-        Math.max(existing.amountRefundedCents, params.totalChargeRefundedCents),
+      // Any of the booking's payments (deposit or balance) may be refunded, including from
+      // the Stripe Dashboard, so find the booking through every payment we recorded.
+      const bookingId = await findBookingIdForPaymentIntent(
+        tx,
+        params.paymentIntentId,
       );
-      const delta = Math.max(0, refundedNow - existing.amountRefundedCents);
-
-      if (delta > 0) {
-        await tx
-          .insert(schema.payment)
-          .values({
-            bookingId: existing.id,
-            stripeEventId: params.eventId,
-            stripeObjectId: params.chargeId,
-            type: "refund",
-            amountCents: delta,
-            status: "succeeded",
-            rawEventType: params.eventType,
-          })
-          .onConflictDoNothing({ target: schema.payment.stripeEventId });
-      }
-
-      const fullyRefunded = refundedNow >= existing.amountPaidCents && existing.amountPaidCents > 0;
-
-      await tx
-        .update(schema.booking)
-        .set({
-          amountRefundedCents: refundedNow,
-          status: fullyRefunded ? "refunded" : existing.status,
-        })
-        .where(eq(schema.booking.id, existing.id));
+      if (!bookingId) return;
+      await applyChargeRefundTotal(tx, {
+        bookingId,
+        chargeId: params.chargeId,
+        chargeAmountRefundedCents: params.totalChargeRefundedCents,
+        ledgerKey: params.eventId,
+        eventType: params.eventType,
+      });
     });
   },
 };
+
+async function alertRefundFailedDefault(params: {
+  paymentIntentId: string | null;
+  bookingIdHint: string | null;
+  amountCents: number;
+  failureReason: string | null;
+}): Promise<void> {
+  // Our own refunds carry the booking id; Dashboard refunds are found through the payment.
+  const bookingId =
+    params.bookingIdHint ??
+    (params.paymentIntentId
+      ? await db.transaction((tx) =>
+          findBookingIdForPaymentIntent(tx, params.paymentIntentId!),
+        )
+      : null);
+  const [booking] = bookingId
+    ? await db
+        .select({ reference: schema.booking.reference })
+        .from(schema.booking)
+        .where(eq(schema.booking.id, bookingId))
+        .limit(1)
+    : [];
+  const label =
+    booking?.reference ?? params.paymentIntentId ?? "unknown payment";
+  await createAdminNotification({
+    type: "payment_needs_review",
+    title: `Refund failed: ${label}`,
+    body: `A refund of ${formatAud(params.amountCents)} failed${params.failureReason ? ` (${params.failureReason.replaceAll("_", " ")})` : ""}, so the customer did not receive it. The booking may still show it as refunded. Issue the refund again in Stripe.`,
+    href: booking
+      ? `/admin/bookings?q=${encodeURIComponent(booking.reference)}`
+      : "/admin/bookings",
+  });
+}
 
 export type WebhookDeps = {
   persistence: WebhookPersistence;
@@ -365,12 +547,20 @@ const defaultDeps: WebhookDeps = {
   sendConfirmationEmails: sendBookingConfirmationEmails,
 };
 
-function parseSessionPaymentType(session: Stripe.Checkout.Session): "deposit" | "balance" | "full" {
+function parseSessionPaymentType(
+  session: Stripe.Checkout.Session,
+): "deposit" | "balance" | "full" {
   const rawType = session.metadata?.paymentType;
-  return rawType === "deposit" ? "deposit" : rawType === "balance" ? "balance" : "full";
+  return rawType === "deposit"
+    ? "deposit"
+    : rawType === "balance"
+      ? "balance"
+      : "full";
 }
 
-function sessionPaymentIntentId(session: Stripe.Checkout.Session): string | null {
+function sessionPaymentIntentId(
+  session: Stripe.Checkout.Session,
+): string | null {
   return typeof session.payment_intent === "string"
     ? session.payment_intent
     : (session.payment_intent?.id ?? null);
@@ -511,7 +701,8 @@ async function dispatchStripeEvent(
         typeof charge.payment_intent === "string"
           ? charge.payment_intent
           : charge.payment_intent?.id;
-      if (!paymentIntentId) return { processed: false, reason: "booking_not_found" };
+      if (!paymentIntentId)
+        return { processed: false, reason: "booking_not_found" };
 
       await deps.persistence.recordRefund({
         eventId: event.id,
@@ -522,6 +713,25 @@ async function dispatchStripeEvent(
         totalChargeRefundedCents: charge.amount_refunded,
       });
       return { processed: true };
+    }
+
+    case "refund.failed": {
+      const refund = event.data.object as Stripe.Refund;
+      const paymentIntentId =
+        typeof refund.payment_intent === "string"
+          ? refund.payment_intent
+          : (refund.payment_intent?.id ?? null);
+      const bookingIdHint = refund.metadata?.bookingId ?? null;
+      await deps.persistence.alertRefundFailed?.({
+        paymentIntentId,
+        bookingIdHint,
+        amountCents: refund.amount,
+        failureReason: refund.failure_reason ?? null,
+      });
+      return {
+        processed: true,
+        ...(bookingIdHint ? { bookingId: bookingIdHint } : {}),
+      };
     }
 
     default:
@@ -538,7 +748,9 @@ const RECONCILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * unbounded Stripe API calls, and serialised with the webhook by the row lock in
  * `confirmCheckoutSession`.
  */
-export async function reconcilePendingBookingWithStripe(bookingId: string): Promise<boolean> {
+export async function reconcilePendingBookingWithStripe(
+  bookingId: string,
+): Promise<boolean> {
   const [row] = await db
     .select({
       id: schema.booking.id,
@@ -550,7 +762,11 @@ export async function reconcilePendingBookingWithStripe(bookingId: string): Prom
     .where(eq(schema.booking.id, bookingId))
     .limit(1);
 
-  if (!row || row.status !== "pending_payment" || !row.stripeCheckoutSessionId) {
+  if (
+    !row ||
+    row.status !== "pending_payment" ||
+    !row.stripeCheckoutSessionId
+  ) {
     return false;
   }
   if (Date.now() - row.createdAt.getTime() > RECONCILE_MAX_AGE_MS) {
@@ -558,11 +774,17 @@ export async function reconcilePendingBookingWithStripe(bookingId: string): Prom
   }
 
   // At most 3 Stripe lookups per booking per minute, regardless of who reloads the page.
-  const throttle = await getRateLimiter().limit(`stripe_reconcile:${row.id}`, 3, 60);
+  const throttle = await getRateLimiter().limit(
+    `stripe_reconcile:${row.id}`,
+    3,
+    60,
+  );
   if (!throttle.allowed) return false;
 
   try {
-    const session = await getStripeGateway().retrieveCheckoutSession(row.stripeCheckoutSessionId);
+    const session = await getStripeGateway().retrieveCheckoutSession(
+      row.stripeCheckoutSessionId,
+    );
     if (!isFulfillableCheckoutSession(session)) return false;
     if (session.metadata?.bookingId !== row.id) return false;
     // Payment-request (balance) sessions are only fulfilled by webhooks.

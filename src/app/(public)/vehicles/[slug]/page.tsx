@@ -173,7 +173,8 @@ export default async function VehicleDetailPage({
         <aside className="lg:col-span-5">
           <div className="sticky top-28 rounded-[26px] bg-white/88 p-7 ring-1 ring-black/[0.08] shadow-[0_18px_48px_rgb(11,21,38,0.06)] backdrop-blur-xl sm:p-8">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
-              {VEHICLE_CATEGORY_LABELS[vehicle.category]} · Driver Included
+              {VEHICLE_CATEGORY_LABELS[vehicle.category]} ·{" "}
+              {vehicle.allowSelfDrive ? "Driver or Self-Drive" : "Driver Included"}
             </p>
 
             <h1 className="mt-2 font-display text-3xl font-normal leading-[1.1] tracking-[-0.02em] text-[#1f2b4d] sm:text-4xl">
@@ -189,8 +190,12 @@ export default async function VehicleDetailPage({
 
             <dl className="mt-5 divide-y divide-border/70 text-sm">
               <div className="flex items-center justify-between py-3">
-                <dt className="text-muted-foreground">Driver</dt>
-                <dd className="font-medium text-foreground">Licensed local driver included</dd>
+                <dt className="text-muted-foreground">Driving option</dt>
+                <dd className="font-medium text-foreground">
+                  {vehicle.allowSelfDrive
+                    ? "With driver or self-drive"
+                    : "Licensed local driver included"}
+                </dd>
               </div>
               <div className="flex items-center justify-between py-3">
                 <dt className="text-muted-foreground">Free cancellation</dt>

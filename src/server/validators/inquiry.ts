@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CUSTOM_ADDRESS_OPTION,
+  DRIVER_OPTIONS,
   DRIVING_AREAS,
   TRANSMISSION_PREFERENCES,
   VEHICLE_CATEGORIES,
@@ -86,6 +87,7 @@ export const vehicleRentalInquirySchema = z
     endTime: timeField.default("17:00"),
     passengers: z.coerce.number().int().min(1).max(60),
     drivingArea: z.enum(DRIVING_AREAS).default("within_valley"),
+    driverOption: z.enum(DRIVER_OPTIONS).default("with_driver"),
     transmissionPreference: z.enum(TRANSMISSION_PREFERENCES).default("any"),
     customerName: z.string().trim().min(2, "Please enter your full name").max(120),
     customerEmail: z.email("Please enter a valid email address").max(180),

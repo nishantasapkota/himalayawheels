@@ -1,12 +1,18 @@
 "use client";
 
 import { Check, Copy, FileText, Mail, MessageCircle, Phone, StickyNote } from "lucide-react";
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import {
   sendInquiryQuotationAction,
   updateInquiryNotesAction,
   updateInquiryStatusAction,
 } from "@/app/admin/actions";
+import {
+  createInitialQuotationItemRows,
+  parseQuotationItemRows,
+  QuotationItemsField,
+  type QuotationItemDraftRow,
+} from "@/components/admin/quotation-items-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -64,14 +70,18 @@ export function InquiryRowActions({
   quoteDefaults?: InquiryQuoteDefaults;
 }) {
   const [isPending, startTransition] = useTransition();
+  const formId = useId();
   const [status, setStatus] = useState<InquiryStatus>(currentStatus);
   const [savedNotes, setSavedNotes] = useState<string>(initialAdminNotes ?? "");
   const [notesDraft, setNotesDraft] = useState<string>(initialAdminNotes ?? "");
   const [notesOpen, setNotesOpen] = useState(false);
 
+  const [savedQuotation, setSavedQuotation] = useState<InquiryQuotation | null>(
+    existingQuotation ?? null,
+  );
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const [amountAud, setAmountAud] = useState(
-    existingQuotation ? String(existingQuotation.amountCents / 100) : "",
+  const [itemRows, setItemRows] = useState<QuotationItemDraftRow[]>(() =>
+    createInitialQuotationItemRows(existingQuotation ?? null),
   );
   const [startDate, setStartDate] = useState(
     existingQuotation?.startDate ?? quoteDefaults?.startDate ?? "",
@@ -98,9 +108,6 @@ export function InquiryRowActions({
   );
   const [quoteNotes, setQuoteNotes] = useState(existingQuotation?.notes ?? "");
 
-  const [quotedAmountCents, setQuotedAmountCents] = useState<number | null>(
-    existingQuotation?.amountCents ?? null,
-  );
   const [quoteUrl, setQuoteUrl] = useState<string | null>(
     existingQuotation ? `${appUrl.replace(/\/$/, "")}/account/inquiries/${inquiryId}` : null,
   );
@@ -146,13 +153,17 @@ export function InquiryRowActions({
 
   function handleCreateQuoteLink(e: React.FormEvent) {
     e.preventDefault();
-    const amountCents = Math.round(Number(amountAud) * 100);
-    if (!Number.isFinite(amountCents) || amountCents < 100) {
-      setFeedback({ kind: "error", text: "Enter a valid AUD amount (at least $1)." });
+    const parsedItems = parseQuotationItemRows(itemRows);
+    if (!parsedItems.ok) {
+      setFeedback({ kind: "error", text: parsedItems.error });
       return;
     }
     if (!startDate || !endDate) {
       setFeedback({ kind: "error", text: "Provide both start and end dates." });
+      return;
+    }
+    if (endDate < startDate) {
+      setFeedback({ kind: "error", text: "End date must be on or after start date." });
       return;
     }
     const pax = Number.parseInt(passengers, 10);
@@ -165,7 +176,7 @@ export function InquiryRowActions({
     startTransition(async () => {
       const res = await sendInquiryQuotationAction({
         inquiryId,
-        amountCents,
+        items: parsedItems.items,
         pickupLocation: pickupLocation.trim() || "Kathmandu",
         dropoffLocation: dropoffLocation.trim() || "Kathmandu",
         startDate,
@@ -179,7 +190,8 @@ export function InquiryRowActions({
         return;
       }
       setQuoteUrl(res.data.quotationUrl);
-      setQuotedAmountCents(amountCents);
+      setSavedQuotation(res.data.quotation);
+      setItemRows(createInitialQuotationItemRows(res.data.quotation));
       setStatus("quoted");
       setQuoteOpen(false);
       setFeedback({
@@ -240,13 +252,16 @@ export function InquiryRowActions({
             variant={quoteOpen ? "default" : "secondary"}
             disabled={isPending}
             onClick={() => {
+              if (!quoteOpen) {
+                setItemRows(createInitialQuotationItemRows(savedQuotation));
+              }
               setQuoteOpen((prev) => !prev);
               setNotesOpen(false);
             }}
             className="h-9 gap-1.5 text-xs"
           >
             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-            {quotedAmountCents !== null ? "Update quotation" : "Send quotation"}
+            {savedQuotation ? "Update quotation" : "Send quotation"}
           </Button>
         ) : null}
       </div>
@@ -335,71 +350,96 @@ export function InquiryRowActions({
       {quoteOpen ? (
         <form
           onSubmit={handleCreateQuoteLink}
-          className="w-full max-w-xs space-y-2 rounded-lg border border-border bg-secondary/30 p-3"
+          className="w-full max-w-md space-y-2.5 rounded-lg border border-border bg-secondary/30 p-3"
         >
           <p className="text-xs font-semibold text-foreground">Send Quotation (AUD)</p>
+
+          <QuotationItemsField
+            rows={itemRows}
+            onChange={setItemRows}
+            disabled={isPending}
+            compact
+          />
+
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                Amount (AUD)
+              <label
+                htmlFor={`${formId}-start`}
+                className="mb-1 block text-[11px] font-medium text-muted-foreground"
+              >
+                Start date
               </label>
               <Input
-                type="number"
-                min="1"
-                step="0.01"
+                id={`${formId}-start`}
+                type="date"
                 required
-                value={amountAud}
-                onChange={(e) => setAmountAud(e.target.value)}
-                placeholder="450"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="h-8 text-xs tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`${formId}-end`}
+                className="mb-1 block text-[11px] font-medium text-muted-foreground"
+              >
+                End date
+              </label>
+              <Input
+                id={`${formId}-end`}
+                type="date"
+                required
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="h-8 text-xs tabular-nums"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-[1fr_96px] gap-2">
+            <div>
+              <label
+                htmlFor={`${formId}-label`}
+                className="mb-1 block text-[11px] font-medium text-muted-foreground"
+              >
+                Quote label
+              </label>
+              <Input
+                id={`${formId}-label`}
+                type="text"
+                required
+                value={summaryLabel}
+                onChange={(e) => setSummaryLabel(e.target.value)}
                 className="h-8 text-xs"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              <label
+                htmlFor={`${formId}-passengers`}
+                className="mb-1 block text-[11px] font-medium text-muted-foreground"
+              >
                 Passengers
               </label>
               <Input
+                id={`${formId}-passengers`}
                 type="number"
                 min="1"
                 max="60"
                 required
                 value={passengers}
                 onChange={(e) => setPassengers(e.target.value)}
-                className="h-8 text-xs"
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                Start date
-              </label>
-              <Input
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="h-8 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                End date
-              </label>
-              <Input
-                type="date"
-                required
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="h-8 text-xs"
+                className="h-8 text-xs tabular-nums"
               />
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+            <label
+              htmlFor={`${formId}-pickup`}
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
+            >
               Pickup location
             </label>
             <Input
+              id={`${formId}-pickup`}
               type="text"
               required
               value={pickupLocation}
@@ -408,10 +448,14 @@ export function InquiryRowActions({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+            <label
+              htmlFor={`${formId}-dropoff`}
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
+            >
               Drop-off location
             </label>
             <Input
+              id={`${formId}-dropoff`}
               type="text"
               required
               value={dropoffLocation}
@@ -420,22 +464,14 @@ export function InquiryRowActions({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-              Quote label
-            </label>
-            <Input
-              type="text"
-              required
-              value={summaryLabel}
-              onChange={(e) => setSummaryLabel(e.target.value)}
-              className="h-8 text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+            <label
+              htmlFor={`${formId}-notes`}
+              className="mb-1 block text-[11px] font-medium text-muted-foreground"
+            >
               Quotation notes / inclusions (shown to customer)
             </label>
             <textarea
+              id={`${formId}-notes`}
               rows={2}
               value={quoteNotes}
               onChange={(e) => setQuoteNotes(e.target.value)}
@@ -463,9 +499,9 @@ export function InquiryRowActions({
 
       {quoteUrl ? (
         <div className="flex flex-wrap items-center justify-end gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs">
-          {quotedAmountCents !== null ? (
+          {savedQuotation ? (
             <span className="font-semibold text-emerald-950 tabular-nums">
-              {formatAud(quotedAmountCents)}
+              {formatAud(savedQuotation.amountCents)}
             </span>
           ) : null}
           <a

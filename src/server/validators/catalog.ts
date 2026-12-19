@@ -14,6 +14,7 @@ export const vehicleFilterSchema = z.object({
   category: emptyToUndefined(z.enum(VEHICLE_CATEGORIES)),
   transmission: emptyToUndefined(z.enum(TRANSMISSION_PREFERENCES)),
   passengers: emptyToUndefined(z.coerce.number().int().min(1).max(60)),
+  selfDrive: emptyToUndefined(z.coerce.boolean()),
   sort: z.enum(["featured", "price_asc", "price_desc", "seats_desc"]).catch("featured"),
   q: emptyToUndefined(z.string().trim().max(80)),
 });

@@ -22,7 +22,13 @@ export class ResendEmailProvider implements EmailProvider {
     });
 
     if (error) {
-      throw new Error(`Email delivery failed (${error.name})`);
+      console.error("[email:resend] Email delivery failed:", {
+        name: error.name,
+        statusCode: error.statusCode,
+        message: error.message,
+        from: this.from,
+      });
+      throw new Error(`Email delivery failed (${error.name}): ${error.message}`);
     }
   }
 }

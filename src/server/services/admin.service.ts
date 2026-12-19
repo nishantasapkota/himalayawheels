@@ -1,6 +1,19 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { env } from "@/config/env";
 import type {
   BookingStatus,
@@ -15,26 +28,53 @@ import type {
 import { formatAud } from "@/lib/formatters";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
 import { db, schema } from "@/server/db";
-import { getEmailProvider } from "@/server/integrations/email";
-import { escapeHtml } from "@/server/integrations/email/escape";
+import type { InquiryQuotation } from "@/server/db/schema/inquiry";
 import { getStripeGateway } from "@/server/integrations/stripe";
-import { recordAuditLog } from "@/server/services/audit.service";
 import {
+  checkoutSessionIdempotencyKey,
+  refundIdempotencyKey,
+  StripeIdempotencyConflictError,
+} from "@/server/integrations/stripe/idempotency";
+import {
+  emailHasAccount,
+  findEmailsWithAccounts,
+} from "@/server/services/account-lookup.service";
+import { recordAuditLog } from "@/server/services/audit.service";
+import { pickPaymentToRefund } from "@/server/services/refund-math";
+import {
+  applyChargeRefundTotal,
+  listBookingPaymentIntentIds,
+} from "@/server/services/refund-ledger";
+import {
+  closeCheckoutSession,
+  closeOpenInquiryCheckouts,
+  closeOpenPaymentRequests,
   buildCheckoutSuccessUrl,
+  buildGuestQuoteUrl,
+  buildSecureBookingUrl,
   deriveGuestAccessToken,
   generateBookingReference,
   hashAccessToken,
+  isGuestTokenUsable,
 } from "@/server/services/booking.service";
-import type {
-  adminCreateQuotePaymentLinkSchema,
-  adminFaqInputSchema,
-  adminGuideInputSchema,
-  adminPricingRuleInputSchema,
-  adminSiteSettingsSchema,
-  adminTourInputSchema,
-  adminTransferRateInputSchema,
-  adminTransferZoneInputSchema,
-  adminVehicleInputSchema,
+import { QUOTATION_VALID_DAYS } from "@/server/services/customer.service";
+import {
+  sendBookingLinkEmail,
+  sendInquiryQuotationEmail,
+} from "@/server/services/email.service";
+import {
+  buildQuotationPricingLines,
+  calculateQuotationTotalCents,
+  type adminCreateDirectQuotationSchema,
+  type adminCreateQuotePaymentLinkSchema,
+  type adminFaqInputSchema,
+  type adminGuideInputSchema,
+  type adminPricingRuleInputSchema,
+  type adminSiteSettingsSchema,
+  type adminTourInputSchema,
+  type adminTransferRateInputSchema,
+  type adminTransferZoneInputSchema,
+  type adminVehicleInputSchema,
 } from "@/server/validators/admin";
 import type { z } from "zod";
 
@@ -45,41 +85,53 @@ export async function getAdminDashboardStats() {
   const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-  const [todaysPickups, recentBookings, revenueRow, openInquiriesRow, activePendingRow] =
-    await Promise.all([
-      db.query.booking.findMany({
-        where: and(
-          inArray(schema.booking.status, ["confirmed", "pending_payment"]),
-          gte(schema.booking.startAt, todayStart),
-          lt(schema.booking.startAt, todayEnd),
-        ),
-        orderBy: [asc(schema.booking.startAt)],
-        with: { vehicle: { columns: { name: true } }, tour: { columns: { title: true } } },
-      }),
-      db.query.booking.findMany({
-        orderBy: [desc(schema.booking.createdAt)],
-        limit: 8,
-        with: { vehicle: { columns: { name: true } } },
-      }),
-      db
-        .select({
-          paidCents: sql<number>`coalesce(sum(${schema.booking.amountPaidCents}), 0)::int`,
-          refundedCents: sql<number>`coalesce(sum(${schema.booking.amountRefundedCents}), 0)::int`,
-          confirmedCount: sql<number>`count(*) filter (where ${schema.booking.status} = 'confirmed')::int`,
-        })
-        .from(schema.booking)
-        .where(gte(schema.booking.createdAt, thirtyDaysAgo)),
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(schema.inquiry)
-        .where(inArray(schema.inquiry.status, ["new", "in_progress"])),
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(schema.booking)
-        .where(eq(schema.booking.status, "pending_payment")),
-    ]);
+  const [
+    todaysPickups,
+    recentBookings,
+    revenueRow,
+    openInquiriesRow,
+    activePendingRow,
+  ] = await Promise.all([
+    db.query.booking.findMany({
+      where: and(
+        inArray(schema.booking.status, ["confirmed", "pending_payment"]),
+        gte(schema.booking.startAt, todayStart),
+        lt(schema.booking.startAt, todayEnd),
+      ),
+      orderBy: [asc(schema.booking.startAt)],
+      with: {
+        vehicle: { columns: { name: true } },
+        tour: { columns: { title: true } },
+      },
+    }),
+    db.query.booking.findMany({
+      orderBy: [desc(schema.booking.createdAt)],
+      limit: 8,
+      with: { vehicle: { columns: { name: true } } },
+    }),
+    db
+      .select({
+        paidCents: sql<number>`coalesce(sum(${schema.booking.amountPaidCents}), 0)::int`,
+        refundedCents: sql<number>`coalesce(sum(${schema.booking.amountRefundedCents}), 0)::int`,
+        confirmedCount: sql<number>`count(*) filter (where ${schema.booking.status} = 'confirmed')::int`,
+      })
+      .from(schema.booking)
+      .where(gte(schema.booking.createdAt, thirtyDaysAgo)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.inquiry)
+      .where(inArray(schema.inquiry.status, ["new", "in_progress"])),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.booking)
+      .where(eq(schema.booking.status, "pending_payment")),
+  ]);
 
-  const rev = revenueRow[0] ?? { paidCents: 0, refundedCents: 0, confirmedCount: 0 };
+  const rev = revenueRow[0] ?? {
+    paidCents: 0,
+    refundedCents: 0,
+    confirmedCount: 0,
+  };
 
   return {
     todayNepal,
@@ -92,7 +144,10 @@ export async function getAdminDashboardStats() {
   };
 }
 
-export async function listAdminBookings(filters?: { status?: BookingStatus; q?: string }) {
+export async function listAdminBookings(filters?: {
+  status?: BookingStatus;
+  q?: string;
+}) {
   const conditions: SQL[] = [];
   if (filters?.status) {
     conditions.push(eq(schema.booking.status, filters.status));
@@ -133,6 +188,43 @@ export async function adminUpdateBookingStatus(params: {
 
   if (!existing) throw new Error("Booking not found.");
 
+  // Stop an unpaid booking's checkout from taking a payment after staff cancel it.
+  if (
+    params.status === "cancelled" &&
+    existing.status === "pending_payment" &&
+    existing.stripeCheckoutSessionId
+  ) {
+    const state = await closeCheckoutSession(existing.stripeCheckoutSessionId);
+    if (state === "paid_or_processing") {
+      throw new Error(
+        "The customer has already paid (or the payment is still processing). Wait for the booking to confirm, then cancel and refund it.",
+      );
+    }
+  }
+  // Staff confirming an unpaid booking (e.g. paid in cash) must stop its online checkout, or
+  // the customer could pay a second time without anyone noticing.
+  if (
+    params.status !== "cancelled" &&
+    existing.status === "pending_payment" &&
+    existing.stripeCheckoutSessionId
+  ) {
+    const state = await closeCheckoutSession(existing.stripeCheckoutSessionId);
+    if (state === "paid_or_processing") {
+      throw new Error(
+        "The customer has already paid online (or the payment is still processing). Wait a few minutes for the booking to confirm by itself.",
+      );
+    }
+  }
+  // A cancelled booking's balance link must not take a payment either.
+  if (
+    params.status === "cancelled" &&
+    (await closeOpenPaymentRequests(existing.id)) === "paid_or_processing"
+  ) {
+    throw new Error(
+      "The customer has already paid the balance link (or the payment is still processing). Wait for it to be recorded, then cancel and refund the booking.",
+    );
+  }
+
   await db
     .update(schema.booking)
     .set({
@@ -151,7 +243,10 @@ export async function adminUpdateBookingStatus(params: {
     })
     .where(eq(schema.booking.id, existing.id));
 
-  if (existing.inquiryId && (params.status === "confirmed" || params.status === "completed")) {
+  if (
+    existing.inquiryId &&
+    (params.status === "confirmed" || params.status === "completed")
+  ) {
     await db
       .update(schema.inquiry)
       .set({ status: "converted" })
@@ -175,51 +270,104 @@ export async function adminUpdateBookingStatus(params: {
 export async function adminRefundBooking(params: {
   actorUserId: string;
   bookingId: string;
+  /** Created when the refund form opens; repeats of the same form reuse it. */
+  requestId: string;
   amountCents?: number;
   reason: string;
 }) {
-  const [existing] = await db
-    .select()
-    .from(schema.booking)
-    .where(eq(schema.booking.id, params.bookingId))
-    .limit(1);
+  // The booking row stays locked until the refund is recorded, so two refunds (two admins,
+  // two tabs) are handled one after the other and the second sees the first one's total.
+  const { existing, stripeRefund } = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(schema.booking)
+      .where(eq(schema.booking.id, params.bookingId))
+      .limit(1)
+      .for("update");
 
-  if (!existing) throw new Error("Booking not found.");
-  if (!existing.stripePaymentIntentId) {
-    throw new Error("Booking has no recorded Stripe PaymentIntent to refund.");
-  }
+    if (!existing) throw new Error("Booking not found.");
 
-  const remainingRefundable = existing.amountPaidCents - existing.amountRefundedCents;
-  if (remainingRefundable <= 0) {
-    throw new Error("Booking has already been fully refunded.");
-  }
+    const remainingRefundable =
+      existing.amountPaidCents - existing.amountRefundedCents;
+    if (remainingRefundable <= 0) {
+      throw new Error("Booking has already been fully refunded.");
+    }
 
-  const refundAmount = params.amountCents ?? remainingRefundable;
-  if (refundAmount > remainingRefundable) {
-    throw new Error(`Maximum refundable amount is ${remainingRefundable} cents.`);
-  }
+    const refundAmount = params.amountCents ?? remainingRefundable;
+    if (refundAmount > remainingRefundable) {
+      throw new Error(
+        `Maximum refundable amount is ${remainingRefundable} cents.`,
+      );
+    }
 
-  const stripeRefund = await getStripeGateway().createRefund({
-    paymentIntentId: existing.stripePaymentIntentId,
-    amountCents: refundAmount,
-    reason: "requested_by_customer",
-    metadata: {
-      bookingId: existing.id,
-      reference: existing.reference,
-      actorUserId: params.actorUserId,
-    },
+    // A booking can be paid in parts (deposit, then balance). Refund from the newest payment
+    // that can cover the amount; Stripe says how much each one still has.
+    const paymentIntentIds = await listBookingPaymentIntentIds(tx, existing);
+    if (paymentIntentIds.length === 0) {
+      throw new Error("Booking has no recorded Stripe payment to refund.");
+    }
+    const gateway = getStripeGateway();
+    const refundable = await Promise.all(
+      paymentIntentIds.map((id) => gateway.getPaymentIntentRefundable(id)),
+    );
+    const pick = pickPaymentToRefund(refundable, refundAmount);
+    if (!pick.payment) {
+      throw new Error(
+        pick.largestRefundableCents > 0
+          ? `This booking was paid in more than one payment, and one refund can return at most ${formatAud(pick.largestRefundableCents)}. Refund that first, then refund the rest separately.`
+          : "Stripe shows nothing left to refund on this booking's payments.",
+      );
+    }
+    const paymentIntentId = pick.payment.paymentIntentId;
+
+    let stripeRefund;
+    try {
+      stripeRefund = await gateway.createRefund({
+        paymentIntentId,
+        amountCents: refundAmount,
+        reason: "requested_by_customer",
+        metadata: {
+          bookingId: existing.id,
+          reference: existing.reference,
+          actorUserId: params.actorUserId,
+        },
+        // A repeat of this same refund request returns the original refund instead of
+        // sending the money a second time.
+        idempotencyKey: refundIdempotencyKey({
+          bookingId: existing.id,
+          requestId: params.requestId,
+        }),
+      });
+    } catch (err) {
+      if (err instanceof StripeIdempotencyConflictError) {
+        throw new Error(
+          "This refund was already sent to Stripe with different details, or is still being processed. Refresh the page to see the current refund status, then open the refund form again if another refund is needed.",
+        );
+      }
+      throw err;
+    }
+
+    // Record it per charge, exactly like the `charge.refunded` webhook does, so whichever
+    // arrives first, the refund is counted once.
+    let chargeId = stripeRefund.chargeId;
+    let chargeAmountRefundedCents = stripeRefund.chargeAmountRefundedCents;
+    if (!chargeId || chargeAmountRefundedCents === null) {
+      const after = await gateway.getPaymentIntentRefundable(paymentIntentId);
+      chargeId = chargeId ?? after.chargeId;
+      chargeAmountRefundedCents = after.amountRefundedCents;
+    }
+    if (chargeId) {
+      await applyChargeRefundTotal(tx, {
+        bookingId: existing.id,
+        chargeId,
+        chargeAmountRefundedCents,
+        ledgerKey: `refund:${stripeRefund.refundId}`,
+        eventType: "admin.refund",
+      });
+    }
+
+    return { existing, stripeRefund };
   });
-
-  const newRefundedTotal = existing.amountRefundedCents + stripeRefund.amountCents;
-  const fullyRefunded = newRefundedTotal >= existing.amountPaidCents;
-
-  await db
-    .update(schema.booking)
-    .set({
-      amountRefundedCents: newRefundedTotal,
-      status: fullyRefunded ? "refunded" : existing.status,
-    })
-    .where(eq(schema.booking.id, existing.id));
 
   await recordAuditLog({
     actorUserId: params.actorUserId,
@@ -231,6 +379,8 @@ export async function adminRefundBooking(params: {
       refundId: stripeRefund.refundId,
       amountCents: stripeRefund.amountCents,
       reason: params.reason,
+      requestId: params.requestId,
+      replayed: stripeRefund.replayed,
     },
   });
 
@@ -253,16 +403,12 @@ export async function adminCreateBalancePaymentLink(params: {
     throw new Error("This booking has no remaining balance.");
   }
 
-  // Cancel any existing open payment request for this booking
-  await db
-    .update(schema.paymentRequest)
-    .set({ status: "cancelled" })
-    .where(
-      and(
-        eq(schema.paymentRequest.bookingId, existing.id),
-        eq(schema.paymentRequest.status, "open"),
-      ),
+  // Close the earlier balance link in Stripe too, so the customer can't pay both.
+  if ((await closeOpenPaymentRequests(existing.id)) === "paid_or_processing") {
+    throw new Error(
+      "The customer has already paid the earlier balance link (or the payment is still processing). Wait a few minutes for it to be recorded before sending a new link.",
     );
+  }
 
   const requestId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + 23 * 60 * 60 * 1000); // 23h (within Stripe 24h max)
@@ -280,6 +426,10 @@ export async function adminCreateBalancePaymentLink(params: {
     expiresAt,
     successUrl: buildCheckoutSuccessUrl(existing.reference),
     cancelUrl: `${baseUrl}/booking/cancelled?reference=${encodeURIComponent(existing.reference)}`,
+    idempotencyKey: checkoutSessionIdempotencyKey({
+      bookingId: existing.id,
+      paymentRequestId: requestId,
+    }),
   });
 
   await db.insert(schema.paymentRequest).values({
@@ -298,7 +448,11 @@ export async function adminCreateBalancePaymentLink(params: {
     action: "booking.balance_link_created",
     entity: "booking",
     entityId: existing.id,
-    metadata: { reference: existing.reference, amountCents: balanceCents, requestId },
+    metadata: {
+      reference: existing.reference,
+      amountCents: balanceCents,
+      requestId,
+    },
   });
 
   return { checkoutUrl: session.url, amountCents: balanceCents };
@@ -307,10 +461,15 @@ export async function adminCreateBalancePaymentLink(params: {
 export async function getFleetCalendarData(days = 14) {
   const todayNepal = toNepalDateString(new Date());
   const windowStart = parseNepalDateTime(todayNepal, "00:00");
-  const windowEnd = new Date(windowStart.getTime() + days * 24 * 60 * 60 * 1000);
+  const windowEnd = new Date(
+    windowStart.getTime() + days * 24 * 60 * 60 * 1000,
+  );
 
   const [vehicles, activeBookings] = await Promise.all([
-    db.select().from(schema.vehicle).orderBy(asc(schema.vehicle.sortOrder), asc(schema.vehicle.name)),
+    db
+      .select()
+      .from(schema.vehicle)
+      .orderBy(asc(schema.vehicle.sortOrder), asc(schema.vehicle.name)),
     db
       .select({
         id: schema.booking.id,
@@ -334,7 +493,11 @@ export async function getFleetCalendarData(days = 14) {
 
   const dateColumns: string[] = [];
   for (let i = 0; i < days; i++) {
-    dateColumns.push(toNepalDateString(new Date(windowStart.getTime() + i * 24 * 60 * 60 * 1000)));
+    dateColumns.push(
+      toNepalDateString(
+        new Date(windowStart.getTime() + i * 24 * 60 * 60 * 1000),
+      ),
+    );
   }
 
   return { dateColumns, vehicles, activeBookings };
@@ -355,7 +518,9 @@ export async function adminUpsertVehicle(
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
-  const images = input.imageUrl ? [{ url: input.imageUrl, alt: input.name }] : [];
+  const images = input.imageUrl
+    ? [{ url: input.imageUrl, alt: input.name }]
+    : [];
 
   if (input.id) {
     await db
@@ -373,6 +538,7 @@ export async function adminUpsertVehicle(
         dailyPriceCents: input.dailyPriceCents,
         ...(images.length > 0 ? { images } : {}),
         features,
+        allowSelfDrive: input.allowSelfDrive,
         isActive: input.isActive,
         sortOrder: input.sortOrder,
       })
@@ -383,7 +549,12 @@ export async function adminUpsertVehicle(
       action: "vehicle.update",
       entity: "vehicle",
       entityId: input.id,
-      metadata: { slug: input.slug, dailyPriceCents: input.dailyPriceCents, isActive: input.isActive },
+      metadata: {
+        slug: input.slug,
+        dailyPriceCents: input.dailyPriceCents,
+        allowSelfDrive: input.allowSelfDrive,
+        isActive: input.isActive,
+      },
     });
     return;
   }
@@ -404,8 +575,14 @@ export async function adminUpsertVehicle(
       images:
         images.length > 0
           ? images
-          : [{ url: "/images/placeholders/compact-city-sedan.svg", alt: input.name }],
+          : [
+              {
+                url: "/images/placeholders/compact-city-sedan.svg",
+                alt: input.name,
+              },
+            ],
       features,
+      allowSelfDrive: input.allowSelfDrive,
       isActive: input.isActive,
       sortOrder: input.sortOrder,
     })
@@ -421,7 +598,10 @@ export async function adminUpsertVehicle(
 }
 
 export async function listAllToursAdmin() {
-  return db.select().from(schema.tour).orderBy(asc(schema.tour.sortOrder), asc(schema.tour.title));
+  return db
+    .select()
+    .from(schema.tour)
+    .orderBy(asc(schema.tour.sortOrder), asc(schema.tour.title));
 }
 
 export async function adminUpsertTour(
@@ -432,7 +612,9 @@ export async function adminUpsertTour(
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const images = input.imageUrl ? [{ url: input.imageUrl, alt: input.title }] : [];
+  const images = input.imageUrl
+    ? [{ url: input.imageUrl, alt: input.title }]
+    : [];
 
   if (input.id) {
     await db
@@ -460,7 +642,11 @@ export async function adminUpsertTour(
       action: "tour.update",
       entity: "tour",
       entityId: input.id,
-      metadata: { slug: input.slug, basePriceCents: input.basePriceCents, isActive: input.isActive },
+      metadata: {
+        slug: input.slug,
+        basePriceCents: input.basePriceCents,
+        isActive: input.isActive,
+      },
     });
     return;
   }
@@ -479,7 +665,12 @@ export async function adminUpsertTour(
       images:
         images.length > 0
           ? images
-          : [{ url: "/images/placeholders/tour-pokhara-foothills.svg", alt: input.title }],
+          : [
+              {
+                url: "/images/placeholders/tour-pokhara-foothills.svg",
+                alt: input.title,
+              },
+            ],
       tags,
       addons: input.addons,
       requiresQuote: input.requiresQuote,
@@ -493,7 +684,11 @@ export async function adminUpsertTour(
     action: "tour.create",
     entity: "tour",
     entityId: created.id,
-    metadata: { slug: input.slug, basePriceCents: input.basePriceCents, addonsCount: input.addons.length },
+    metadata: {
+      slug: input.slug,
+      basePriceCents: input.basePriceCents,
+      addonsCount: input.addons.length,
+    },
   });
 }
 
@@ -528,7 +723,11 @@ export async function listTransferAdminData() {
     db
       .select()
       .from(schema.transferZone)
-      .orderBy(asc(schema.transferZone.kind), asc(schema.transferZone.sortOrder), asc(schema.transferZone.name)),
+      .orderBy(
+        asc(schema.transferZone.kind),
+        asc(schema.transferZone.sortOrder),
+        asc(schema.transferZone.name),
+      ),
     db
       .select()
       .from(schema.transferRate)
@@ -561,7 +760,8 @@ export async function adminUpsertTransferZone(
         slug: input.slug,
         name: input.name,
         kind: input.kind,
-        airportCode: input.kind === "airport" ? input.airportCode ?? null : null,
+        airportCode:
+          input.kind === "airport" ? (input.airportCode ?? null) : null,
         isActive: input.isActive,
         sortOrder: input.sortOrder,
       })
@@ -572,7 +772,11 @@ export async function adminUpsertTransferZone(
       action: "transfer_zone.update",
       entity: "transfer_zone",
       entityId: input.id,
-      metadata: { slug: input.slug, kind: input.kind, isActive: input.isActive },
+      metadata: {
+        slug: input.slug,
+        kind: input.kind,
+        isActive: input.isActive,
+      },
     });
     return;
   }
@@ -583,7 +787,8 @@ export async function adminUpsertTransferZone(
       slug: input.slug,
       name: input.name,
       kind: input.kind,
-      airportCode: input.kind === "airport" ? input.airportCode ?? null : null,
+      airportCode:
+        input.kind === "airport" ? (input.airportCode ?? null) : null,
       isActive: input.isActive,
       sortOrder: input.sortOrder,
     })
@@ -592,7 +797,8 @@ export async function adminUpsertTransferZone(
       set: {
         name: input.name,
         kind: input.kind,
-        airportCode: input.kind === "airport" ? input.airportCode ?? null : null,
+        airportCode:
+          input.kind === "airport" ? (input.airportCode ?? null) : null,
         isActive: input.isActive,
         sortOrder: input.sortOrder,
       },
@@ -670,8 +876,13 @@ export async function adminUpsertTransferRate(
   });
 }
 
-export async function adminDeleteTransferRate(actorUserId: string, rateId: string) {
-  await db.delete(schema.transferRate).where(eq(schema.transferRate.id, rateId));
+export async function adminDeleteTransferRate(
+  actorUserId: string,
+  rateId: string,
+) {
+  await db
+    .delete(schema.transferRate)
+    .where(eq(schema.transferRate.id, rateId));
   await recordAuditLog({
     actorUserId,
     action: "transfer_rate.delete",
@@ -684,7 +895,10 @@ export async function listPricingRulesAdmin() {
   return db
     .select()
     .from(schema.pricingRule)
-    .orderBy(desc(schema.pricingRule.priority), asc(schema.pricingRule.startsOn));
+    .orderBy(
+      desc(schema.pricingRule.priority),
+      asc(schema.pricingRule.startsOn),
+    );
 }
 
 export async function adminCreatePricingRule(
@@ -694,10 +908,14 @@ export async function adminCreatePricingRule(
   const values = {
     name: input.name,
     scope: input.scope,
-    serviceType: input.scope === "service_type" ? input.serviceType ?? null : null,
-    vehicleCategory: input.scope === "vehicle_category" ? input.vehicleCategory ?? null : null,
-    vehicleId: input.scope === "vehicle" ? input.vehicleId ?? null : null,
-    tourId: input.scope === "tour" ? input.tourId ?? null : null,
+    serviceType:
+      input.scope === "service_type" ? (input.serviceType ?? null) : null,
+    vehicleCategory:
+      input.scope === "vehicle_category"
+        ? (input.vehicleCategory ?? null)
+        : null,
+    vehicleId: input.scope === "vehicle" ? (input.vehicleId ?? null) : null,
+    tourId: input.scope === "tour" ? (input.tourId ?? null) : null,
     startsOn: input.startsOn,
     endsOn: input.endsOn,
     adjustmentType: input.adjustmentType,
@@ -716,7 +934,11 @@ export async function adminCreatePricingRule(
       action: "pricing_rule.update",
       entity: "pricing_rule",
       entityId: input.id,
-      metadata: { name: input.name, scope: input.scope, adjustmentValue: input.adjustmentValue },
+      metadata: {
+        name: input.name,
+        scope: input.scope,
+        adjustmentValue: input.adjustmentValue,
+      },
     });
     return;
   }
@@ -731,11 +953,18 @@ export async function adminCreatePricingRule(
     action: "pricing_rule.create",
     entity: "pricing_rule",
     entityId: created.id,
-    metadata: { name: input.name, scope: input.scope, adjustmentValue: input.adjustmentValue },
+    metadata: {
+      name: input.name,
+      scope: input.scope,
+      adjustmentValue: input.adjustmentValue,
+    },
   });
 }
 
-export async function adminDeletePricingRule(actorUserId: string, ruleId: string) {
+export async function adminDeletePricingRule(
+  actorUserId: string,
+  ruleId: string,
+) {
   await db.delete(schema.pricingRule).where(eq(schema.pricingRule.id, ruleId));
   await recordAuditLog({
     actorUserId,
@@ -753,7 +982,10 @@ export type AdminInquiryFilters = {
   pageSize?: number;
 };
 
-function buildInquiryWhereConditions(normalized: AdminInquiryFilters, includeStatus = true): SQL[] {
+function buildInquiryWhereConditions(
+  normalized: AdminInquiryFilters,
+  includeStatus = true,
+): SQL[] {
   const conditions: SQL[] = [];
   if (includeStatus && normalized.status) {
     conditions.push(eq(schema.inquiry.status, normalized.status));
@@ -793,14 +1025,18 @@ export async function listInquiriesAdmin(
     .limit(limit);
 }
 
-export async function listInquiriesAdminPaginated(filters: AdminInquiryFilters = {}) {
+export async function listInquiriesAdminPaginated(
+  filters: AdminInquiryFilters = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 10), 50);
   const requestedPage = Math.max(filters.page ?? 1, 1);
 
   const fullConditions = buildInquiryWhereConditions(filters, true);
   const countConditions = buildInquiryWhereConditions(filters, false);
-  const fullWhere = fullConditions.length > 0 ? and(...fullConditions) : undefined;
-  const countWhere = countConditions.length > 0 ? and(...countConditions) : undefined;
+  const fullWhere =
+    fullConditions.length > 0 ? and(...fullConditions) : undefined;
+  const countWhere =
+    countConditions.length > 0 ? and(...countConditions) : undefined;
 
   const fetchPage = (pageNumber: number) =>
     db
@@ -862,6 +1098,17 @@ export async function adminUpdateInquiryStatus(
   status: InquiryStatus,
   adminNotes?: string,
 ) {
+  // Moving a quoted enquiry anywhere else withdraws its quotation: close any checkout the
+  // customer still has open so the withdrawn price can't be paid.
+  if (
+    status !== "quoted" &&
+    (await closeOpenInquiryCheckouts(inquiryId)) === "paid_or_processing"
+  ) {
+    throw new Error(
+      "The customer is paying this quotation right now. Wait a few minutes for the booking to confirm, then change the enquiry.",
+    );
+  }
+
   await db
     .update(schema.inquiry)
     .set({
@@ -875,7 +1122,12 @@ export async function adminUpdateInquiryStatus(
     action: "inquiry.status_change",
     entity: "inquiry",
     entityId: inquiryId,
-    metadata: { status, ...(adminNotes !== undefined ? { hasAdminNotes: Boolean(adminNotes) } : {}) },
+    metadata: {
+      status,
+      ...(adminNotes !== undefined
+        ? { hasAdminNotes: Boolean(adminNotes) }
+        : {}),
+    },
   });
 }
 
@@ -896,6 +1148,41 @@ export async function adminUpdateInquiryNotes(
     entityId: inquiryId,
     metadata: { hasAdminNotes: Boolean(adminNotes) },
   });
+}
+
+function buildInquiryQuotation(
+  actorUserId: string,
+  input: z.infer<typeof adminCreateQuotePaymentLinkSchema>,
+  previousQuotedAt?: string | null,
+): InquiryQuotation {
+  const prevMs = previousQuotedAt ? Date.parse(previousQuotedAt) : Number.NaN;
+  const quotedAtMs = Number.isFinite(prevMs)
+    ? Math.max(Date.now(), prevMs + 1)
+    : Date.now();
+  const items =
+    input.items && input.items.length > 0
+      ? input.items.map((item) => ({
+          name: item.name,
+          priceCents: item.priceCents,
+        }))
+      : undefined;
+  const amountCents = items
+    ? calculateQuotationTotalCents(items)
+    : input.amountCents;
+  return {
+    amountCents,
+    currency: "AUD" as const,
+    summaryLabel: input.summaryLabel,
+    ...(items ? { items } : {}),
+    pickupLocation: input.pickupLocation,
+    dropoffLocation: input.dropoffLocation,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    passengers: input.passengers,
+    notes: input.notes || undefined,
+    quotedAt: new Date(quotedAtMs).toISOString(),
+    quotedByUserId: actorUserId,
+  };
 }
 
 export async function adminCreateQuotePaymentLink(
@@ -926,8 +1213,16 @@ export async function adminCreateQuotePaymentLink(
   const endAt = parseNepalDateTime(input.endDate, "17:00");
 
   if (inq.status === "converted") {
-    throw new Error("This inquiry has already been converted into a paid booking.");
+    throw new Error(
+      "This inquiry has already been converted into a paid booking.",
+    );
   }
+
+  const quotation = buildInquiryQuotation(
+    actorUserId,
+    input,
+    inq.quotation?.quotedAt,
+  );
 
   try {
     await db.insert(schema.booking).values({
@@ -947,30 +1242,25 @@ export async function adminCreateQuotePaymentLink(
       notes: inq.message,
       status: "pending_payment",
       paymentMode: "full",
-      totalCents: input.amountCents,
+      totalCents: quotation.amountCents,
       depositCents: 0,
       pricingSnapshot: {
         version: 1,
         currency: "AUD",
-        lines: [
-          {
-            label: input.summaryLabel,
-            quantity: 1,
-            unitCents: input.amountCents,
-            totalCents: input.amountCents,
-          },
-        ],
+        lines: buildQuotationPricingLines(quotation),
         adjustments: [],
-        totalCents: input.amountCents,
+        totalCents: quotation.amountCents,
         depositCents: 0,
         computedAt: new Date().toISOString(),
+        quotedAt: quotation.quotedAt,
       },
       expiresAt,
       accessTokenHash,
     });
   } catch (err) {
     const code =
-      (err as { code?: unknown })?.code ?? (err as { cause?: { code?: unknown } })?.cause?.code;
+      (err as { code?: unknown })?.code ??
+      (err as { cause?: { code?: unknown } })?.cause?.code;
     if (code === "23505") {
       throw new Error(
         "This inquiry already has an open checkout or a confirmed booking. Expire or cancel it first.",
@@ -980,44 +1270,135 @@ export async function adminCreateQuotePaymentLink(
   }
 
   const baseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
-  const session = await getStripeGateway().createCheckoutSession({
-    bookingId,
-    reference,
-    paymentType: "quote",
-    customerEmail: inq.email,
-    lineItemName: input.summaryLabel,
-    lineItemDescription: `Agreed custom quote (${reference})`,
-    amountCents: input.amountCents,
-    expiresAt,
-    successUrl: buildCheckoutSuccessUrl(reference),
-    cancelUrl: `${baseUrl}/booking/cancelled?reference=${encodeURIComponent(reference)}`,
+  let createdSessionId: string | null = null;
+  try {
+    const session = await getStripeGateway().createCheckoutSession({
+      bookingId,
+      reference,
+      paymentType: "quote",
+      customerEmail: inq.email,
+      lineItemName: quotation.summaryLabel,
+      lineItemDescription: `Agreed custom quote (${reference})`,
+      amountCents: quotation.amountCents,
+      expiresAt,
+      successUrl: buildCheckoutSuccessUrl(reference),
+      cancelUrl: `${baseUrl}/booking/cancelled?reference=${encodeURIComponent(reference)}`,
+      idempotencyKey: checkoutSessionIdempotencyKey({ bookingId }),
+    });
+    createdSessionId = session.sessionId;
+
+    const attached = await db.transaction(async (tx) => {
+      const updated = await tx
+        .update(schema.booking)
+        .set({ stripeCheckoutSessionId: session.sessionId })
+        .where(
+          and(
+            eq(schema.booking.id, bookingId),
+            eq(schema.booking.status, "pending_payment"),
+          ),
+        )
+        .returning({ id: schema.booking.id });
+
+      if (updated.length === 0) return false;
+
+      await tx
+        .update(schema.inquiry)
+        .set({ quotation, status: "quoted" })
+        .where(eq(schema.inquiry.id, inq.id));
+      return true;
+    });
+
+    if (!attached) {
+      await getStripeGateway()
+        .expireCheckoutSession(session.sessionId)
+        .catch(() => undefined);
+      throw new Error(
+        "This quote checkout was closed before it could open. Please try again.",
+      );
+    }
+
+    await recordAuditLog({
+      actorUserId,
+      action: "inquiry.quote_link_created",
+      entity: "inquiry",
+      entityId: inq.id,
+      metadata: {
+        bookingId,
+        reference,
+        amountCents: quotation.amountCents,
+        itemsCount: quotation.items?.length ?? 0,
+      },
+    });
+
+    return { checkoutUrl: session.url, reference };
+  } catch (err) {
+    if (createdSessionId) {
+      await getStripeGateway()
+        .expireCheckoutSession(createdSessionId)
+        .catch(() => undefined);
+    }
+    await db
+      .update(schema.booking)
+      .set({ status: "expired", expiresAt: null })
+      .where(
+        and(
+          eq(schema.booking.id, bookingId),
+          eq(schema.booking.status, "pending_payment"),
+        ),
+      );
+    throw err;
+  }
+}
+
+/** Emails the customer their secure guest booking link again. */
+export async function adminResendBookingLink(
+  actorUserId: string,
+  bookingId: string,
+): Promise<{ sentTo: string }> {
+  const [found] = await db
+    .select()
+    .from(schema.booking)
+    .where(eq(schema.booking.id, bookingId))
+    .limit(1);
+  if (!found) throw new Error("Booking not found.");
+  if (found.status === "expired") {
+    throw new Error(
+      "This booking expired before payment, so there is no link to send.",
+    );
+  }
+  if (!isGuestTokenUsable(found)) {
+    throw new Error(
+      "The guest link for this booking has expired (more than 90 days after the trip).",
+    );
+  }
+
+  await sendBookingLinkEmail({
+    to: found.customerEmail,
+    customerName: found.customerName,
+    reference: found.reference,
+    secureBookingUrl: buildSecureBookingUrl(
+      found.reference,
+      deriveGuestAccessToken(found.id, found.reference),
+    ),
+    customerHasAccount:
+      Boolean(found.userId) || (await emailHasAccount(found.customerEmail)),
   });
-
-  await db
-    .update(schema.booking)
-    .set({ stripeCheckoutSessionId: session.sessionId })
-    .where(eq(schema.booking.id, bookingId));
-
-  await db
-    .update(schema.inquiry)
-    .set({ status: "quoted" })
-    .where(eq(schema.inquiry.id, inq.id));
 
   await recordAuditLog({
     actorUserId,
-    action: "inquiry.quote_link_created",
-    entity: "inquiry",
-    entityId: inq.id,
-    metadata: { bookingId, reference, amountCents: input.amountCents },
+    action: "booking.guest_link_resent",
+    entity: "booking",
+    entityId: found.id,
+    metadata: { reference: found.reference },
   });
 
-  return { checkoutUrl: session.url, reference };
+  return { sentTo: found.customerEmail };
 }
 
 export async function adminSendInquiryQuotation(
   actorUserId: string,
   input: z.infer<typeof adminCreateQuotePaymentLinkSchema>,
-): Promise<{ quotationUrl: string; inquiryId: string }> {
+): Promise<{ quotationUrl: string; inquiryId: string; quotation: InquiryQuotation }> {
   const [inq] = await db
     .select()
     .from(schema.inquiry)
@@ -1026,55 +1407,139 @@ export async function adminSendInquiryQuotation(
 
   if (!inq) throw new Error("Inquiry not found.");
 
-  const quotation = {
-    amountCents: input.amountCents,
-    currency: "AUD" as const,
-    summaryLabel: input.summaryLabel,
-    pickupLocation: input.pickupLocation,
-    dropoffLocation: input.dropoffLocation,
-    startDate: input.startDate,
-    endDate: input.endDate,
-    passengers: input.passengers,
-    notes: input.notes || undefined,
-    quotedAt: new Date().toISOString(),
-    quotedByUserId: actorUserId,
-  };
+  const [paidBooking] = await db
+    .select({ reference: schema.booking.reference })
+    .from(schema.booking)
+    .where(
+      and(
+        eq(schema.booking.inquiryId, inq.id),
+        inArray(schema.booking.status, ["confirmed", "completed"]),
+      ),
+    )
+    .limit(1);
+  if (paidBooking) {
+    throw new Error(
+      `This enquiry is already paid (booking ${paidBooking.reference}). Cancel that booking before sending a new quotation.`,
+    );
+  }
 
-  await db
-    .update(schema.inquiry)
-    .set({
-      quotation,
-      status: "quoted",
-    })
-    .where(eq(schema.inquiry.id, inq.id));
+  // A checkout the customer opened at the previous price must not stay payable, and the
+  // inquiry quotation is only updated inside a transaction once no Stripe checkout remains open.
+  const paidWhileRequoting = () =>
+    new Error(
+      "The customer is paying the current quotation right now. Wait a few minutes for the booking to confirm before sending a new one.",
+    );
 
-  const baseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
-  const quotationUrl = `${baseUrl}/account/inquiries/${inq.id}`;
+  let quotation: ReturnType<typeof buildInquiryQuotation> | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if ((await closeOpenInquiryCheckouts(inq.id)) === "paid_or_processing") {
+      throw paidWhileRequoting();
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [lockedInq] = await tx
+        .select({
+          id: schema.inquiry.id,
+          quotation: schema.inquiry.quotation,
+        })
+        .from(schema.inquiry)
+        .where(eq(schema.inquiry.id, inq.id))
+        .limit(1)
+        .for("update");
+
+      if (!lockedInq) throw new Error("Inquiry not found.");
+
+      const activeBookings = await tx
+        .select({
+          reference: schema.booking.reference,
+          status: schema.booking.status,
+          stripeCheckoutSessionId: schema.booking.stripeCheckoutSessionId,
+        })
+        .from(schema.booking)
+        .where(
+          and(
+            eq(schema.booking.inquiryId, inq.id),
+            inArray(schema.booking.status, [
+              "pending_payment",
+              "confirmed",
+              "completed",
+            ]),
+          ),
+        );
+
+      const paid = activeBookings.find(
+        (b) => b.status === "confirmed" || b.status === "completed",
+      );
+      if (paid) {
+        throw new Error(
+          `This enquiry is already paid (booking ${paid.reference}). Cancel that booking before sending a new quotation.`,
+        );
+      }
+
+      // A customer checkout just finished creating a Stripe session after our close pass:
+      // abort without mutating the inquiry so the next iteration checks/closes it in Stripe.
+      if (activeBookings.some((b) => b.stripeCheckoutSessionId !== null)) {
+        return null;
+      }
+
+      // Expire any mid-flight holds whose Stripe session ID is not attached yet; the checkout
+      // handler checks status === 'pending_payment' and expires its Stripe session before returning.
+      if (activeBookings.length > 0) {
+        await tx
+          .update(schema.booking)
+          .set({ status: "expired", expiresAt: null })
+          .where(
+            and(
+              eq(schema.booking.inquiryId, inq.id),
+              eq(schema.booking.status, "pending_payment"),
+            ),
+          );
+      }
+
+      const nextQuotation = buildInquiryQuotation(
+        actorUserId,
+        input,
+        lockedInq.quotation?.quotedAt,
+      );
+      await tx
+        .update(schema.inquiry)
+        .set({
+          quotation: nextQuotation,
+          status: "quoted",
+        })
+        .where(eq(schema.inquiry.id, inq.id));
+
+      return nextQuotation;
+    });
+
+    if (result) {
+      quotation = result;
+      break;
+    }
+    if (attempt === 1) throw paidWhileRequoting();
+  }
+
+  if (!quotation) throw paidWhileRequoting();
+
+  const quotationUrl = buildGuestQuoteUrl(inq.id);
 
   try {
-    const emailText = [
-      `Hi ${inq.name},`,
-      "",
-      `Your quotation from Himalaya Wheels is ready:`,
-      `Service: ${quotation.summaryLabel}`,
-      `Total: ${formatAud(quotation.amountCents)}`,
-      `Route: ${quotation.pickupLocation} → ${quotation.dropoffLocation}`,
-      `Dates: ${quotation.startDate} to ${quotation.endDate} (${quotation.passengers} passenger(s))`,
-      quotation.notes ? `Notes: ${quotation.notes}` : null,
-      "",
-      `View your quotation and proceed to checkout in your account:`,
+    await sendInquiryQuotationEmail({
+      inquiryId: inq.id,
+      customerName: inq.name,
+      customerEmail: inq.email,
+      summaryLabel: quotation.summaryLabel,
+      items: quotation.items,
+      amountCents: quotation.amountCents,
+      pickupLocation: quotation.pickupLocation,
+      dropoffLocation: quotation.dropoffLocation,
+      startDate: quotation.startDate,
+      endDate: quotation.endDate,
+      passengers: quotation.passengers,
+      notes: quotation.notes,
+      quotedAt: quotation.quotedAt,
+      validDays: QUOTATION_VALID_DAYS,
       quotationUrl,
-      "",
-      `Please sign in (or create an account) using ${inq.email} to review the full quotation and pay securely online.`,
-    ]
-      .filter((line) => line !== null)
-      .join("\n");
-
-    await getEmailProvider().send({
-      to: inq.email,
-      subject: `Your Himalaya Wheels Quotation — ${formatAud(quotation.amountCents)}`,
-      text: emailText,
-      html: `<p>Hi ${escapeHtml(inq.name)},</p><p>Your quotation from <strong>Himalaya Wheels</strong> is ready:</p><ul><li><strong>Service:</strong> ${escapeHtml(quotation.summaryLabel)}</li><li><strong>Total:</strong> ${escapeHtml(formatAud(quotation.amountCents))}</li><li><strong>Route:</strong> ${escapeHtml(quotation.pickupLocation)} &rarr; ${escapeHtml(quotation.dropoffLocation)}</li><li><strong>Dates:</strong> ${escapeHtml(quotation.startDate)} to ${escapeHtml(quotation.endDate)} (${escapeHtml(quotation.passengers)} passenger(s))</li>${quotation.notes ? `<li><strong>Notes:</strong> ${escapeHtml(quotation.notes)}</li>` : ""}</ul><p><a href="${escapeHtml(quotationUrl)}" style="display:inline-block;padding:10px 18px;background:#3d8fce;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">View Quotation &amp; Checkout</a></p><p style="font-size:12px;color:#555;">Sign in or create an account with <strong>${escapeHtml(inq.email)}</strong> to view your quotation and complete payment.</p>`,
     });
   } catch (err) {
     console.error("[quotation-email] Failed to send quotation email:", err);
@@ -1085,16 +1550,250 @@ export async function adminSendInquiryQuotation(
     action: "inquiry.quotation_sent",
     entity: "inquiry",
     entityId: inq.id,
-    metadata: { amountCents: input.amountCents, summaryLabel: input.summaryLabel },
+    metadata: {
+      amountCents: quotation.amountCents,
+      summaryLabel: quotation.summaryLabel,
+      itemsCount: quotation.items?.length ?? 0,
+    },
   });
 
-  return { quotationUrl, inquiryId: inq.id };
+  return { quotationUrl, inquiryId: inq.id, quotation };
+}
+
+export type AdminQuotationFilters = {
+  status?: "quoted" | "converted" | "closed";
+  q?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export async function adminCreateDirectQuotation(
+  actorUserId: string,
+  input: z.infer<typeof adminCreateDirectQuotationSchema>,
+): Promise<{
+  inquiryId: string;
+  quotationUrl: string;
+  quotation: InquiryQuotation;
+  emailSent: boolean;
+  createdAt: string;
+}> {
+  const items = input.items.map((item) => ({
+    name: item.name,
+    priceCents: item.priceCents,
+  }));
+  const amountCents = calculateQuotationTotalCents(items);
+  const quotation: InquiryQuotation = {
+    amountCents,
+    currency: "AUD",
+    summaryLabel: input.summaryLabel,
+    items,
+    pickupLocation: input.pickupLocation,
+    dropoffLocation: input.dropoffLocation,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    passengers: input.passengers,
+    notes: input.notes || undefined,
+    quotedAt: new Date().toISOString(),
+    quotedByUserId: actorUserId,
+  };
+
+  const messageLines = [
+    "Direct quotation (phone/manual entry)",
+    `Service: ${quotation.summaryLabel}`,
+    `Route: ${quotation.pickupLocation} → ${quotation.dropoffLocation}`,
+    `Dates: ${quotation.startDate} to ${quotation.endDate}`,
+    `Passengers: ${quotation.passengers}`,
+    quotation.notes ? `Notes: ${quotation.notes}` : null,
+  ].filter((line): line is string => line !== null);
+
+  const [created] = await db
+    .insert(schema.inquiry)
+    .values({
+      type: "quote",
+      metadata: null,
+      name: input.customerName,
+      email: input.customerEmail,
+      phone: input.customerPhone ?? null,
+      message: messageLines.join("\n"),
+      quotation,
+      status: "quoted",
+      adminNotes: input.adminNotes ?? null,
+      assignedToUserId: actorUserId,
+    })
+    .returning({
+      id: schema.inquiry.id,
+      createdAt: schema.inquiry.createdAt,
+    });
+
+  const quotationUrl = buildGuestQuoteUrl(created.id);
+
+  let emailSent = false;
+  try {
+    await sendInquiryQuotationEmail({
+      inquiryId: created.id,
+      customerName: input.customerName,
+      customerEmail: input.customerEmail,
+      summaryLabel: quotation.summaryLabel,
+      items: quotation.items,
+      amountCents: quotation.amountCents,
+      pickupLocation: quotation.pickupLocation,
+      dropoffLocation: quotation.dropoffLocation,
+      startDate: quotation.startDate,
+      endDate: quotation.endDate,
+      passengers: quotation.passengers,
+      notes: quotation.notes,
+      quotedAt: quotation.quotedAt,
+      validDays: QUOTATION_VALID_DAYS,
+      quotationUrl,
+    });
+    emailSent = true;
+  } catch (err) {
+    console.error("[direct-quotation-email] Failed to send quotation email:", err);
+  }
+
+  await recordAuditLog({
+    actorUserId,
+    action: "inquiry.direct_quotation_created",
+    entity: "inquiry",
+    entityId: created.id,
+    metadata: {
+      amountCents: quotation.amountCents,
+      itemsCount: quotation.items?.length ?? 0,
+      summaryLabel: quotation.summaryLabel,
+      customerEmail: input.customerEmail,
+      emailSent,
+    },
+  });
+
+  return {
+    inquiryId: created.id,
+    quotationUrl,
+    quotation,
+    emailSent,
+    createdAt: created.createdAt.toISOString(),
+  };
+}
+
+export async function listQuotationsAdminPaginated(
+  filters: AdminQuotationFilters = {},
+) {
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 10), 50);
+  const requestedPage = Math.max(filters.page ?? 1, 1);
+
+  const baseConditions: SQL[] = [isNotNull(schema.inquiry.quotation)];
+  if (filters.q) {
+    const pattern = `%${filters.q}%`;
+    baseConditions.push(
+      or(
+        ilike(schema.inquiry.name, pattern),
+        ilike(schema.inquiry.email, pattern),
+        ilike(schema.inquiry.phone, pattern),
+        ilike(schema.inquiry.message, pattern),
+        ilike(schema.inquiry.adminNotes, pattern),
+      )!,
+    );
+  }
+
+  const fullConditions: SQL[] = [...baseConditions];
+  if (filters.status) {
+    fullConditions.push(eq(schema.inquiry.status, filters.status));
+  }
+
+  const countWhere = and(...baseConditions);
+  const fullWhere = and(...fullConditions);
+
+  const fetchPage = (pageNumber: number) =>
+    db
+      .select()
+      .from(schema.inquiry)
+      .where(fullWhere)
+      .orderBy(desc(schema.inquiry.updatedAt), desc(schema.inquiry.createdAt))
+      .limit(pageSize)
+      .offset((pageNumber - 1) * pageSize);
+
+  const [statusGroupRows, requestedItems] = await Promise.all([
+    db
+      .select({
+        status: schema.inquiry.status,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(schema.inquiry)
+      .where(countWhere)
+      .groupBy(schema.inquiry.status),
+    fetchPage(requestedPage),
+  ]);
+
+  const statusCounts: { quoted: number; converted: number; closed: number } = {
+    quoted: 0,
+    converted: 0,
+    closed: 0,
+  };
+  let allCount = 0;
+  for (const row of statusGroupRows) {
+    const count = Number(row.count);
+    allCount += count;
+    if (
+      row.status === "quoted" ||
+      row.status === "converted" ||
+      row.status === "closed"
+    ) {
+      statusCounts[row.status] = count;
+    }
+  }
+
+  const totalCount = filters.status ? statusCounts[filters.status] : allCount;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const rawItems =
+    page === requestedPage ? requestedItems : await fetchPage(page);
+
+  const ids = rawItems.map((item) => item.id);
+  const bookingByInquiryId = new Map<string, string>();
+  if (ids.length > 0) {
+    const paidBookings = await db
+      .select({
+        inquiryId: schema.booking.inquiryId,
+        reference: schema.booking.reference,
+      })
+      .from(schema.booking)
+      .where(
+        and(
+          inArray(schema.booking.inquiryId, ids),
+          inArray(schema.booking.status, ["confirmed", "completed"]),
+        ),
+      )
+      .orderBy(desc(schema.booking.createdAt));
+
+    for (const row of paidBookings) {
+      if (row.inquiryId && !bookingByInquiryId.has(row.inquiryId)) {
+        bookingByInquiryId.set(row.inquiryId, row.reference);
+      }
+    }
+  }
+
+  const items = rawItems.map((item) => ({
+    ...item,
+    bookingReference: bookingByInquiryId.get(item.id) ?? null,
+  }));
+
+  return {
+    items,
+    totalCount,
+    allCount,
+    page,
+    pageSize,
+    totalPages,
+    statusCounts,
+  };
 }
 
 export async function listCmsAdmin() {
   const [faqs, guides] = await Promise.all([
     db.select().from(schema.faq).orderBy(asc(schema.faq.sortOrder)),
-    db.select().from(schema.guidePost).orderBy(desc(schema.guidePost.updatedAt)),
+    db
+      .select()
+      .from(schema.guidePost)
+      .orderBy(desc(schema.guidePost.updatedAt)),
   ]);
   return { faqs, guides };
 }
@@ -1114,7 +1813,12 @@ export async function adminUpsertFaq(
         isPublished: input.isPublished,
       })
       .where(eq(schema.faq.id, input.id));
-    await recordAuditLog({ actorUserId, action: "faq.update", entity: "faq", entityId: input.id });
+    await recordAuditLog({
+      actorUserId,
+      action: "faq.update",
+      entity: "faq",
+      entityId: input.id,
+    });
     return;
   }
 
@@ -1128,7 +1832,12 @@ export async function adminUpsertFaq(
       isPublished: input.isPublished,
     })
     .returning({ id: schema.faq.id });
-  await recordAuditLog({ actorUserId, action: "faq.create", entity: "faq", entityId: created.id });
+  await recordAuditLog({
+    actorUserId,
+    action: "faq.create",
+    entity: "faq",
+    entityId: created.id,
+  });
 }
 
 export async function adminUpsertGuide(
@@ -1216,7 +1925,10 @@ export async function adminUpdateUserRole(
   if (actorUserId === targetUserId && role !== "admin") {
     throw new Error("You cannot remove your own admin role.");
   }
-  await db.update(schema.user).set({ role }).where(eq(schema.user.id, targetUserId));
+  await db
+    .update(schema.user)
+    .set({ role })
+    .where(eq(schema.user.id, targetUserId));
   await recordAuditLog({
     actorUserId,
     action: "user.role_change",
@@ -1251,23 +1963,31 @@ export async function adminUpdateSiteSettings(
   });
 }
 
-function clampPage(requestedPage: number | undefined, totalCount: number, pageSize: number) {
+function clampPage(
+  requestedPage: number | undefined,
+  totalCount: number,
+  pageSize: number,
+) {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const page = Math.min(Math.max(requestedPage ?? 1, 1), totalPages);
   return { page, totalPages, offset: (page - 1) * pageSize };
 }
 
-export async function listAdminBookingsPaginated(filters: {
-  status?: BookingStatus;
-  serviceType?: ServiceType;
-  q?: string;
-  page?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminBookingsPaginated(
+  filters: {
+    status?: BookingStatus;
+    serviceType?: ServiceType;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 10), 50);
   const conditions: SQL[] = [];
-  if (filters.status) conditions.push(eq(schema.booking.status, filters.status));
-  if (filters.serviceType) conditions.push(eq(schema.booking.serviceType, filters.serviceType));
+  if (filters.status)
+    conditions.push(eq(schema.booking.status, filters.status));
+  if (filters.serviceType)
+    conditions.push(eq(schema.booking.serviceType, filters.serviceType));
   if (filters.q) {
     const pattern = `%${filters.q}%`;
     conditions.push(
@@ -1286,9 +2006,13 @@ export async function listAdminBookingsPaginated(filters: {
     .from(schema.booking)
     .where(where);
   const totalCount = Number(countRow?.count ?? 0);
-  const { page, totalPages, offset } = clampPage(filters.page, totalCount, pageSize);
+  const { page, totalPages, offset } = clampPage(
+    filters.page,
+    totalCount,
+    pageSize,
+  );
 
-  const items = await db.query.booking.findMany({
+  const rows = await db.query.booking.findMany({
     where,
     orderBy: [desc(schema.booking.createdAt)],
     limit: pageSize,
@@ -1300,21 +2024,38 @@ export async function listAdminBookingsPaginated(filters: {
     },
   });
 
+  // "Account" means the customer can sign in to manage the booking: it was made while
+  // signed in, or its email belongs to an account (bookings are matched by email).
+  const emailsWithAccounts = await findEmailsWithAccounts(
+    rows.filter((b) => !b.userId).map((b) => b.customerEmail),
+  );
+  const items = rows.map((b) => ({
+    ...b,
+    hasAccount:
+      Boolean(b.userId) ||
+      emailsWithAccounts.has(b.customerEmail.trim().toLowerCase()),
+  }));
+
   return { items, totalCount, page, pageSize, totalPages };
 }
 
-export async function listAdminVehiclesPaginated(filters: {
-  category?: VehicleCategory;
-  active?: "all" | "active" | "hidden";
-  q?: string;
-  page?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminVehiclesPaginated(
+  filters: {
+    category?: VehicleCategory;
+    active?: "all" | "active" | "hidden";
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 10), 50);
   const conditions: SQL[] = [];
-  if (filters.category) conditions.push(eq(schema.vehicle.category, filters.category));
-  if (filters.active === "active") conditions.push(eq(schema.vehicle.isActive, true));
-  if (filters.active === "hidden") conditions.push(eq(schema.vehicle.isActive, false));
+  if (filters.category)
+    conditions.push(eq(schema.vehicle.category, filters.category));
+  if (filters.active === "active")
+    conditions.push(eq(schema.vehicle.isActive, true));
+  if (filters.active === "hidden")
+    conditions.push(eq(schema.vehicle.isActive, false));
   if (filters.q) {
     const pattern = `%${filters.q}%`;
     conditions.push(
@@ -1331,7 +2072,11 @@ export async function listAdminVehiclesPaginated(filters: {
     .from(schema.vehicle)
     .where(where);
   const totalCount = Number(countRow?.count ?? 0);
-  const { page, totalPages, offset } = clampPage(filters.page, totalCount, pageSize);
+  const { page, totalPages, offset } = clampPage(
+    filters.page,
+    totalCount,
+    pageSize,
+  );
 
   const items = await db
     .select()
@@ -1344,18 +2089,23 @@ export async function listAdminVehiclesPaginated(filters: {
   return { items, totalCount, page, pageSize, totalPages };
 }
 
-export async function listAdminToursPaginated(filters: {
-  vehicleType?: VehicleCategory;
-  mode?: "all" | "instant" | "quote";
-  q?: string;
-  page?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminToursPaginated(
+  filters: {
+    vehicleType?: VehicleCategory;
+    mode?: "all" | "instant" | "quote";
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 10), 50);
   const conditions: SQL[] = [];
-  if (filters.vehicleType) conditions.push(eq(schema.tour.vehicleType, filters.vehicleType));
-  if (filters.mode === "instant") conditions.push(eq(schema.tour.requiresQuote, false));
-  if (filters.mode === "quote") conditions.push(eq(schema.tour.requiresQuote, true));
+  if (filters.vehicleType)
+    conditions.push(eq(schema.tour.vehicleType, filters.vehicleType));
+  if (filters.mode === "instant")
+    conditions.push(eq(schema.tour.requiresQuote, false));
+  if (filters.mode === "quote")
+    conditions.push(eq(schema.tour.requiresQuote, true));
   if (filters.q) {
     const pattern = `%${filters.q}%`;
     conditions.push(
@@ -1372,7 +2122,11 @@ export async function listAdminToursPaginated(filters: {
     .from(schema.tour)
     .where(where);
   const totalCount = Number(countRow?.count ?? 0);
-  const { page, totalPages, offset } = clampPage(filters.page, totalCount, pageSize);
+  const { page, totalPages, offset } = clampPage(
+    filters.page,
+    totalCount,
+    pageSize,
+  );
 
   const items = await db
     .select()
@@ -1385,13 +2139,15 @@ export async function listAdminToursPaginated(filters: {
   return { items, totalCount, page, pageSize, totalPages };
 }
 
-export async function listAdminTransfersPaginated(filters: {
-  vehicleCategory?: VehicleCategory;
-  kind?: "airport" | "area";
-  ratePage?: number;
-  zonePage?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminTransfersPaginated(
+  filters: {
+    vehicleCategory?: VehicleCategory;
+    kind?: "airport" | "area";
+    ratePage?: number;
+    zonePage?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 10), 50);
   const rateWhere = filters.vehicleCategory
     ? eq(schema.transferRate.vehicleCategory, filters.vehicleCategory)
@@ -1415,13 +2171,18 @@ export async function listAdminTransfersPaginated(filters: {
   ]);
 
   const zoneById = new Map(allZones.map((z) => [z.id, z]));
-  const filteredZones = filters.kind ? allZones.filter((z) => z.kind === filters.kind) : allZones;
+  const filteredZones = filters.kind
+    ? allZones.filter((z) => z.kind === filters.kind)
+    : allZones;
 
   const rateTotal = Number(rateCountRow?.count ?? 0);
   const zoneTotal = filteredZones.length;
   const ratePaging = clampPage(filters.ratePage, rateTotal, pageSize);
   const zonePaging = clampPage(filters.zonePage, zoneTotal, pageSize);
-  const pagedZones = filteredZones.slice(zonePaging.offset, zonePaging.offset + pageSize);
+  const pagedZones = filteredZones.slice(
+    zonePaging.offset,
+    zonePaging.offset + pageSize,
+  );
 
   const rawRates = await db
     .select()
@@ -1452,16 +2213,20 @@ export async function listAdminTransfersPaginated(filters: {
   };
 }
 
-export async function listAdminPricingRulesPaginated(filters: {
-  scope?: PricingRuleScope;
-  q?: string;
-  page?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminPricingRulesPaginated(
+  filters: {
+    scope?: PricingRuleScope;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 20, 10), 50);
   const conditions: SQL[] = [];
-  if (filters.scope) conditions.push(eq(schema.pricingRule.scope, filters.scope));
-  if (filters.q) conditions.push(ilike(schema.pricingRule.name, `%${filters.q}%`));
+  if (filters.scope)
+    conditions.push(eq(schema.pricingRule.scope, filters.scope));
+  if (filters.q)
+    conditions.push(ilike(schema.pricingRule.name, `%${filters.q}%`));
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
   const [countRow] = await db
@@ -1469,46 +2234,74 @@ export async function listAdminPricingRulesPaginated(filters: {
     .from(schema.pricingRule)
     .where(where);
   const totalCount = Number(countRow?.count ?? 0);
-  const { page, totalPages, offset } = clampPage(filters.page, totalCount, pageSize);
+  const { page, totalPages, offset } = clampPage(
+    filters.page,
+    totalCount,
+    pageSize,
+  );
 
   const items = await db
     .select()
     .from(schema.pricingRule)
     .where(where)
-    .orderBy(desc(schema.pricingRule.priority), asc(schema.pricingRule.startsOn))
+    .orderBy(
+      desc(schema.pricingRule.priority),
+      asc(schema.pricingRule.startsOn),
+    )
     .limit(pageSize)
     .offset(offset);
 
   return { items, totalCount, page, pageSize, totalPages };
 }
 
-export async function listAdminCmsPaginated(filters: {
-  q?: string;
-  status?: GuidePostStatus;
-  faqPage?: number;
-  guidePage?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminCmsPaginated(
+  filters: {
+    q?: string;
+    status?: GuidePostStatus;
+    faqPage?: number;
+    guidePage?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 15, 10), 50);
 
   const faqConds: SQL[] = [];
   if (filters.q) {
     const p = `%${filters.q}%`;
-    faqConds.push(or(ilike(schema.faq.question, p), ilike(schema.faq.answer, p), ilike(schema.faq.category, p))!);
+    faqConds.push(
+      or(
+        ilike(schema.faq.question, p),
+        ilike(schema.faq.answer, p),
+        ilike(schema.faq.category, p),
+      )!,
+    );
   }
   const faqWhere = faqConds.length > 0 ? and(...faqConds) : undefined;
 
   const guideConds: SQL[] = [];
-  if (filters.status) guideConds.push(eq(schema.guidePost.status, filters.status));
+  if (filters.status)
+    guideConds.push(eq(schema.guidePost.status, filters.status));
   if (filters.q) {
     const p = `%${filters.q}%`;
-    guideConds.push(or(ilike(schema.guidePost.title, p), ilike(schema.guidePost.slug, p), ilike(schema.guidePost.excerpt, p))!);
+    guideConds.push(
+      or(
+        ilike(schema.guidePost.title, p),
+        ilike(schema.guidePost.slug, p),
+        ilike(schema.guidePost.excerpt, p),
+      )!,
+    );
   }
   const guideWhere = guideConds.length > 0 ? and(...guideConds) : undefined;
 
   const [[faqCountRow], [guideCountRow]] = await Promise.all([
-    db.select({ count: sql<number>`count(*)::int` }).from(schema.faq).where(faqWhere),
-    db.select({ count: sql<number>`count(*)::int` }).from(schema.guidePost).where(guideWhere),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.faq)
+      .where(faqWhere),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.guidePost)
+      .where(guideWhere),
   ]);
 
   const faqTotal = Number(faqCountRow?.count ?? 0);
@@ -1546,18 +2339,22 @@ export async function listAdminCmsPaginated(filters: {
   };
 }
 
-export async function listAdminUsersPaginated(filters: {
-  role?: UserRole;
-  q?: string;
-  page?: number;
-  pageSize?: number;
-} = {}) {
+export async function listAdminUsersPaginated(
+  filters: {
+    role?: UserRole;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) {
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 10), 50);
   const conditions: SQL[] = [];
   if (filters.role) conditions.push(eq(schema.user.role, filters.role));
   if (filters.q) {
     const p = `%${filters.q}%`;
-    conditions.push(or(ilike(schema.user.name, p), ilike(schema.user.email, p))!);
+    conditions.push(
+      or(ilike(schema.user.name, p), ilike(schema.user.email, p))!,
+    );
   }
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -1566,7 +2363,11 @@ export async function listAdminUsersPaginated(filters: {
     .from(schema.user)
     .where(where);
   const totalCount = Number(countRow?.count ?? 0);
-  const { page, totalPages, offset } = clampPage(filters.page, totalCount, pageSize);
+  const { page, totalPages, offset } = clampPage(
+    filters.page,
+    totalCount,
+    pageSize,
+  );
 
   const items = await db
     .select({

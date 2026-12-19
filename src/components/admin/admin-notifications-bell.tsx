@@ -13,7 +13,14 @@ import {
   XCircle,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   markAllNotificationsReadAction,
@@ -111,6 +118,61 @@ function NotificationIcon({ type }: { type: AdminNotificationType }) {
   }
 }
 
+type PushPermissionState = NotificationPermission | "unsupported";
+
+// Browser-only settings (sound preference, push permission) are read with
+// useSyncExternalStore: the server render and hydration use the defaults, and the real
+// values arrive right after without setting state inside an effect.
+const browserPrefListeners = new Set<() => void>();
+let soundPrefFallback: boolean | null = null; // used when localStorage is unavailable
+
+function subscribeBrowserPrefs(listener: () => void) {
+  browserPrefListeners.add(listener);
+  return () => {
+    browserPrefListeners.delete(listener);
+  };
+}
+
+function notifyBrowserPrefs() {
+  for (const listener of browserPrefListeners) listener();
+}
+
+function readSoundEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUND_STORAGE_KEY) !== "off";
+  } catch {
+    return soundPrefFallback ?? true;
+  }
+}
+
+function writeSoundEnabled(enabled: boolean) {
+  try {
+    localStorage.setItem(SOUND_STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    soundPrefFallback = enabled;
+  }
+  notifyBrowserPrefs();
+}
+
+function readPushPermission(): PushPermissionState {
+  return typeof window !== "undefined" && "Notification" in window
+    ? Notification.permission
+    : "unsupported";
+}
+
+async function loadNotifications(): Promise<{
+  unreadCount: number;
+  items: NotificationItem[];
+} | null> {
+  try {
+    const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as { unreadCount: number; items: NotificationItem[] };
+  } catch {
+    return null; // Ignore transient network errors
+  }
+}
+
 export function AdminNotificationsBell() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -119,9 +181,11 @@ export function AdminNotificationsBell() {
   const [loading, setLoading] = useState(false);
   const [isLive, setIsLive] = useState(false);
   const [toastItem, setToastItem] = useState<NotificationItem | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [pushPermission, setPushPermission] = useState<NotificationPermission | "unsupported">(
-    "default",
+  const soundEnabled = useSyncExternalStore(subscribeBrowserPrefs, readSoundEnabled, () => true);
+  const pushPermission = useSyncExternalStore(
+    subscribeBrowserPrefs,
+    readPushPermission,
+    (): PushPermissionState => "default",
   );
   const [isPending, startTransition] = useTransition();
 
@@ -132,21 +196,9 @@ export function AdminNotificationsBell() {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Hydrate sound preference, push permission state, and register Service Worker
+  // Register the Service Worker used for desktop push alerts
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(SOUND_STORAGE_KEY);
-      if (stored === "off") setSoundEnabled(false);
-    } catch {
-      // Ignore storage restrictions
-    }
-
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      setPushPermission("unsupported");
-      return;
-    }
-    setPushPermission(Notification.permission);
-
+    if (!("Notification" in window)) return;
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {
         // Non-fatal if SW registration fails
@@ -155,20 +207,20 @@ export function AdminNotificationsBell() {
   }, []);
 
   const fetchNotifications = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/notifications", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as { unreadCount: number; items: NotificationItem[] };
-      setUnreadCount(data.unreadCount);
-      setItems(data.items);
-    } catch {
-      // Ignore transient network errors
-    }
+    const data = await loadNotifications();
+    if (!data) return;
+    setUnreadCount(data.unreadCount);
+    setItems(data.items);
   }, []);
 
   // Initial load + 0-second live SSE subscription
   useEffect(() => {
-    void fetchNotifications();
+    let cancelled = false;
+    void loadNotifications().then((data) => {
+      if (cancelled || !data) return;
+      setUnreadCount(data.unreadCount);
+      setItems(data.items);
+    });
 
     const eventSource = new EventSource("/api/admin/notifications/stream");
 
@@ -209,10 +261,11 @@ export function AdminNotificationsBell() {
     };
 
     return () => {
+      cancelled = true;
       eventSource.close();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
-  }, [fetchNotifications]);
+  }, []);
 
   function handleOpen() {
     setOpen(true);
@@ -221,23 +274,16 @@ export function AdminNotificationsBell() {
   }
 
   function handleToggleSound() {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SOUND_STORAGE_KEY, next ? "on" : "off");
-      } catch {
-        // Ignore
-      }
-      if (next) playChime();
-      return next;
-    });
+    const next = !soundEnabled;
+    writeSoundEnabled(next);
+    if (next) playChime();
   }
 
   async function handleEnablePush() {
     if (typeof window === "undefined" || !("Notification" in window)) return;
     try {
       const perm = await Notification.requestPermission();
-      setPushPermission(perm);
+      notifyBrowserPrefs();
       if (perm === "granted") {
         if ("serviceWorker" in navigator) {
           await navigator.serviceWorker.register("/sw.js").catch(() => {});

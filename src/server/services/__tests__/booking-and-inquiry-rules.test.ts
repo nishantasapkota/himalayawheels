@@ -9,7 +9,9 @@ import {
   adminInquiryFilterSchema,
   adminInquiryNotesSchema,
   adminInquiryStatusSchema,
+  adminVehicleInputSchema,
 } from "@/server/validators/admin";
+import { vehicleFilterSchema } from "@/server/validators/catalog";
 import {
   checkoutBookingInputSchema,
   customTripQuoteInputSchema,
@@ -367,5 +369,77 @@ describe("booking & inquiry rules", () => {
     });
     expect(backToPreset.isCustomActive).toBe(false);
     expect(backToPreset.selectValue).toBe("Thamel, Kathmandu");
+  });
+
+  it("supports allowSelfDrive on admin vehicle input and catalog filter, and driverOption on rental inquiries", () => {
+    const baseVehicle = {
+      slug: "self-drive-jimny",
+      name: "Suzuki Jimny 4WD",
+      category: "jeep_4wd" as const,
+      seatsMin: 1,
+      seatsMax: 4,
+      bags: 3,
+      transmission: "automatic" as const,
+      fuelType: "petrol" as const,
+      dailyPriceCents: 11000,
+    };
+    const defaultVeh = adminVehicleInputSchema.parse(baseVehicle);
+    expect(defaultVeh.allowSelfDrive).toBe(false);
+
+    const selfDriveVeh = adminVehicleInputSchema.parse({
+      ...baseVehicle,
+      allowSelfDrive: true,
+    });
+    expect(selfDriveVeh.allowSelfDrive).toBe(true);
+
+    const filterSelfDrive = vehicleFilterSchema.parse({ selfDrive: "true" });
+    expect(filterSelfDrive.selfDrive).toBe(true);
+    const filterEmpty = vehicleFilterSchema.parse({ selfDrive: "" });
+    expect(filterEmpty.selfDrive).toBeUndefined();
+
+    const rentalDefault = vehicleRentalInquirySchema.parse({
+      vehicleSlug: "self-drive-jimny",
+      pickupLocation: "Thamel, Kathmandu",
+      dropoffLocation: "Thamel, Kathmandu",
+      startDate: futureDate(6),
+      startTime: "09:00",
+      endDate: futureDate(8),
+      endTime: "17:00",
+      passengers: 2,
+      drivingArea: "within_valley",
+      transmissionPreference: "automatic",
+      ...baseContact,
+    });
+    expect(rentalDefault.driverOption).toBe("with_driver");
+
+    const rentalSelfDrive = vehicleRentalInquirySchema.parse({
+      vehicleSlug: "self-drive-jimny",
+      pickupLocation: "Thamel, Kathmandu",
+      dropoffLocation: "Thamel, Kathmandu",
+      startDate: futureDate(6),
+      startTime: "09:00",
+      endDate: futureDate(8),
+      endTime: "17:00",
+      passengers: 2,
+      drivingArea: "within_valley",
+      driverOption: "self_drive",
+      transmissionPreference: "automatic",
+      ...baseContact,
+    });
+    expect(rentalSelfDrive.driverOption).toBe("self_drive");
+
+    const invalidDriverOpt = vehicleRentalInquirySchema.safeParse({
+      vehicleSlug: "self-drive-jimny",
+      pickupLocation: "Thamel, Kathmandu",
+      dropoffLocation: "Thamel, Kathmandu",
+      startDate: futureDate(6),
+      startTime: "09:00",
+      endDate: futureDate(8),
+      endTime: "17:00",
+      passengers: 2,
+      driverOption: "chauffeur",
+      ...baseContact,
+    });
+    expect(invalidDriverOpt.success).toBe(false);
   });
 });

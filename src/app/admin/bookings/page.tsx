@@ -14,7 +14,10 @@ import {
   AdminPageHeader,
   AdminPageSkeleton,
 } from "@/components/admin/admin-ui";
-import { BookingDetailButton } from "@/components/admin/booking-detail-button";
+import {
+  BookingDetailButton,
+  CustomerAccessBadge,
+} from "@/components/admin/booking-detail-button";
 import { BookingRowActions } from "@/components/admin/booking-row-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -159,7 +162,10 @@ async function BookingsContent({ searchParams }: { searchParams: SearchParams })
                       {b.reference}
                     </td>
                     <td className="px-5 py-3.5">
-                      <p className="font-medium text-foreground">{b.customerName}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-medium text-foreground">{b.customerName}</p>
+                        <CustomerAccessBadge hasAccount={b.hasAccount} />
+                      </div>
                       <p className="text-xs text-muted-foreground">{b.customerEmail}</p>
                       <p className="text-xs text-muted-foreground">{b.customerPhone}</p>
                     </td>
@@ -216,6 +222,7 @@ async function BookingsContent({ searchParams }: { searchParams: SearchParams })
                             customerName: b.customerName,
                             customerEmail: b.customerEmail,
                             customerPhone: b.customerPhone,
+                            hasAccount: b.hasAccount,
                             pickupLocation: b.pickupLocation,
                             dropoffLocation: b.dropoffLocation,
                             startAt: b.startAt.toISOString(),
@@ -248,6 +255,7 @@ async function BookingsContent({ searchParams }: { searchParams: SearchParams })
                           hasBalance={balance > 0 && b.status === "confirmed"}
                           canRefund={canRefund}
                           refundableCents={Math.max(0, b.amountPaidCents - b.amountRefundedCents)}
+                          canResendLink={b.status !== "expired"}
                           userRole={session.user.role}
                         />
                       </div>

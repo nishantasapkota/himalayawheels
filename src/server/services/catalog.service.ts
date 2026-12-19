@@ -39,6 +39,10 @@ export async function listVehicles(filters?: Partial<VehicleFilterInput>): Promi
     conditions.push(gte(schema.vehicle.seatsMax, filters.passengers));
   }
 
+  if (filters?.selfDrive) {
+    conditions.push(eq(schema.vehicle.allowSelfDrive, true));
+  }
+
   if (filters?.q) {
     const pattern = `%${filters.q}%`;
     conditions.push(

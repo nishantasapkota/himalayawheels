@@ -248,4 +248,37 @@ describe("pricing.service", () => {
       { ruleId: "r-city", label: "Holiday City Transfer Discount", amountCents: -2600 },
     ]);
   });
+
+  it("labels rental pricing line item according to driverOption", () => {
+    const withDriver = calculateRentalPrice({
+      vehicleName: "Suzuki Jimny 4WD",
+      vehicleId: "veh-jimny",
+      vehicleCategory: "jeep_4wd",
+      dailyPriceCents: 11000,
+      startAt: parseNepalDateTime("2026-06-10", "09:00"),
+      endAt: parseNepalDateTime("2026-06-11", "09:00"),
+      drivingArea: "within_valley",
+      outsideValleySurchargePercent: 15,
+      paymentMode: "full",
+      depositPercent: 30,
+      rules: [],
+    });
+    expect(withDriver.lines[0]?.label).toBe("Suzuki Jimny 4WD (driver included)");
+
+    const selfDrive = calculateRentalPrice({
+      vehicleName: "Suzuki Jimny 4WD",
+      vehicleId: "veh-jimny",
+      vehicleCategory: "jeep_4wd",
+      dailyPriceCents: 11000,
+      startAt: parseNepalDateTime("2026-06-10", "09:00"),
+      endAt: parseNepalDateTime("2026-06-11", "09:00"),
+      drivingArea: "within_valley",
+      driverOption: "self_drive",
+      outsideValleySurchargePercent: 15,
+      paymentMode: "full",
+      depositPercent: 30,
+      rules: [],
+    });
+    expect(selfDrive.lines[0]?.label).toBe("Suzuki Jimny 4WD (self-drive)");
+  });
 });

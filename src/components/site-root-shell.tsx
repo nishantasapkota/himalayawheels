@@ -26,8 +26,12 @@ export function SiteRootShell({ children }: { children: ReactNode }) {
     <html
       lang="en"
       className={`${inter.variable} ${playfair.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-primary/15 selection:text-foreground">
+      <body
+        className="min-h-full flex flex-col bg-background text-foreground selection:bg-primary/15 selection:text-foreground"
+        suppressHydrationWarning
+      >
         {children}
       </body>
     </html>

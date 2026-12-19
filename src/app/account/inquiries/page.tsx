@@ -123,6 +123,9 @@ export default async function AccountInquiriesPage() {
                         </span>
                       </span>
                       <span>
+                        {meta.driverOption === "self_drive" ? "Self-drive" : "With driver"}
+                      </span>
+                      <span>
                         {meta.drivingArea === "outside_valley"
                           ? "Outside Kathmandu Valley"
                           : "Within Kathmandu Valley"}

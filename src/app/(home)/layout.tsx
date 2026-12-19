@@ -2,10 +2,10 @@ import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, Newsreader } from "next/font/google";
 import type { ReactNode } from "react";
 import { Cursor } from "@/components/motion/cursor";
+import { InlineScript } from "@/components/motion/inline-script";
 import { MagneticField } from "@/components/motion/magnetic";
 import { Preloader } from "@/components/motion/preloader";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
-import Script from "next/script";
 import "@/components/motion/motion.css";
 import { publicEnv } from "@/config/public-env";
 
@@ -2330,9 +2330,7 @@ export default function HomeLayout({ children }: { children: ReactNode }) {
         <link rel="stylesheet" href="/assets/motion/motion.css" />
         <link rel="stylesheet" href="/assets/layout/layout.css" />
         <style dangerouslySetInnerHTML={{ __html: DEAL_CSS }} />
-        <Script id="hw-motion-guard" strategy="beforeInteractive">
-          {HEAD_MOTION_GUARD}
-        </Script>
+        <InlineScript id="hw-motion-guard" html={HEAD_MOTION_GUARD} />
         <link rel="modulepreload" href="/assets/system.js" />
         <link rel="modulepreload" href="/assets/motion/motion.js" />
         <link rel="modulepreload" href="/assets/layout/layout.js" />

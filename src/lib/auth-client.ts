@@ -4,7 +4,7 @@ import { ac, roles } from "@/lib/auth-permissions";
 import { publicEnv } from "@/config/public-env";
 
 export const authClient = createAuthClient({
-  baseURL: publicEnv.NEXT_PUBLIC_APP_URL,
+  baseURL: typeof window !== "undefined" ? window.location.origin : publicEnv.NEXT_PUBLIC_APP_URL,
   plugins: [
     adminClient({
       ac,

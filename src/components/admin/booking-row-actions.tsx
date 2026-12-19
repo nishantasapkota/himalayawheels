@@ -5,6 +5,7 @@ import { type FormEvent, useState, useTransition } from "react";
 import {
   createBalanceLinkAction,
   refundBookingAction,
+  resendBookingLinkAction,
   updateBookingStatusAction,
 } from "@/app/admin/actions";
 import { AdminDrawer } from "@/components/admin/admin-drawer";
@@ -29,6 +30,7 @@ export function BookingRowActions({
   hasBalance,
   canRefund,
   refundableCents,
+  canResendLink,
   userRole,
 }: {
   bookingId: string;
@@ -37,6 +39,7 @@ export function BookingRowActions({
   hasBalance: boolean;
   canRefund: boolean;
   refundableCents: number;
+  canResendLink: boolean;
   userRole: UserRole;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -49,11 +52,17 @@ export function BookingRowActions({
   const [partialAud, setPartialAud] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundError, setRefundError] = useState<string | null>(null);
+  // New for each opening of the refund form; resubmitting the same form reuses it, so Stripe
+  // treats the repeat as the same refund.
+  const [refundRequestId, setRefundRequestId] = useState("");
 
   function handleStatus(nextStatus: "confirmed" | "completed" | "cancelled") {
     setMessage(null);
     startTransition(async () => {
-      const res = await updateBookingStatusAction({ bookingId, status: nextStatus });
+      const res = await updateBookingStatusAction({
+        bookingId,
+        status: nextStatus,
+      });
       setMessage(res.ok ? `Updated to ${nextStatus}.` : res.error);
     });
   }
@@ -71,11 +80,24 @@ export function BookingRowActions({
     });
   }
 
+  function handleResendLink() {
+    setMessage(null);
+    startTransition(async () => {
+      const res = await resendBookingLinkAction({ bookingId });
+      setMessage(
+        res.ok ? `Booking link sent to ${res.data.sentTo}.` : res.error,
+      );
+    });
+  }
+
   function openRefundDrawer() {
     setRefundError(null);
     setRefundType("full");
-    setPartialAud((refundableCents / 100).toFixed(refundableCents % 100 === 0 ? 0 : 2));
+    setPartialAud(
+      (refundableCents / 100).toFixed(refundableCents % 100 === 0 ? 0 : 2),
+    );
     setRefundReason("");
+    setRefundRequestId(crypto.randomUUID());
     setRefundOpen(true);
   }
 
@@ -85,14 +107,20 @@ export function BookingRowActions({
 
     const trimmedReason = refundReason.trim();
     if (trimmedReason.length < 3) {
-      setRefundError("Please enter a short refund reason (at least 3 characters).");
+      setRefundError(
+        "Please enter a short refund reason (at least 3 characters).",
+      );
       return;
     }
 
     let amountCents: number | undefined;
     if (refundType === "partial") {
       const parsedCents = Math.round(Number(partialAud) * 100);
-      if (!Number.isFinite(parsedCents) || parsedCents < 1 || parsedCents > refundableCents) {
+      if (
+        !Number.isFinite(parsedCents) ||
+        parsedCents < 1 ||
+        parsedCents > refundableCents
+      ) {
         setRefundError(
           `Enter an amount between A$0.01 and ${formatAud(refundableCents)}.`,
         );
@@ -104,6 +132,7 @@ export function BookingRowActions({
     startTransition(async () => {
       const res = await refundBookingAction({
         bookingId,
+        requestId: refundRequestId,
         amountCents,
         reason: trimmedReason,
       });
@@ -112,7 +141,11 @@ export function BookingRowActions({
         return;
       }
       setRefundOpen(false);
-      setMessage(`Refund issued (${res.data.refundId}).`);
+      setMessage(
+        res.data.alreadyIssued
+          ? `This refund was already issued (${res.data.refundId}). No new refund was made.`
+          : `Refund issued (${res.data.refundId}).`,
+      );
     });
   }
 
@@ -155,6 +188,18 @@ export function BookingRowActions({
           </Button>
         ) : null}
 
+        {canResendLink ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isPending}
+            onClick={handleResendLink}
+            className="h-8 text-xs active:scale-[0.97] motion-reduce:active:scale-100"
+          >
+            Resend booking link
+          </Button>
+        ) : null}
+
         {userRole === "admin" && canRefund ? (
           <Button
             size="sm"
@@ -179,7 +224,9 @@ export function BookingRowActions({
         </a>
       ) : null}
 
-      {message ? <span className="text-xs text-muted-foreground">{message}</span> : null}
+      {message ? (
+        <span className="text-xs text-muted-foreground">{message}</span>
+      ) : null}
 
       <AdminDrawer
         open={refundOpen}
@@ -189,12 +236,18 @@ export function BookingRowActions({
       >
         <form onSubmit={handleRefundSubmit} className="space-y-5">
           <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+              aria-hidden="true"
+            />
             <div>
-              <p className="font-semibold text-amber-900">Stripe Refund Confirmation</p>
+              <p className="font-semibold text-amber-900">
+                Stripe Refund Confirmation
+              </p>
               <p className="mt-0.5 leading-relaxed">
-                This immediately initiates a refund back to the customer&apos;s original card via
-                Stripe and records your reason in the Audit Log.
+                This immediately initiates a refund back to the customer&apos;s
+                original card via Stripe and records your reason in the Audit
+                Log.
               </p>
             </div>
           </div>
@@ -251,7 +304,10 @@ export function BookingRowActions({
 
           {/* Quick reason chips + textarea */}
           <div className="space-y-2">
-            <Label htmlFor={`refund-reason-${bookingId}`} className="text-xs font-medium">
+            <Label
+              htmlFor={`refund-reason-${bookingId}`}
+              className="text-xs font-medium"
+            >
               Refund reason
             </Label>
             <div className="flex flex-wrap gap-1.5">

@@ -1,4 +1,5 @@
 import "server-only";
+import { io } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -39,14 +40,27 @@ function isUserRole(value: unknown): value is UserRole {
 }
 
 /**
- * Reads and verifies the current Better Auth session from request headers.
- * Returns null if unauthenticated.
+ * Excludes banned sessions from optional-auth callers so public routes and redirect
+ * checks treat banned cookies as unauthenticated.
+ */
+export function toActiveSession(session: AuthSession | null): AuthSession | null {
+  if (!session || session.user.banned) return null;
+  return session;
+}
+
+const getRawSession = cache(async (): Promise<AuthSession | null> => {
+  return getSessionFromHeaders(await headers());
+});
+
+/**
+ * Reads and verifies the current active Better Auth session from request headers.
+ * Returns null if unauthenticated or if the account is banned.
  *
- * Memoized per request with React `cache()`: a layout and its page (and any nested
- * guards) share one session lookup instead of each hitting Postgres.
+ * Memoized per request with React `cache()`: layouts, pages, and guards share
+ * one session lookup instead of each hitting Postgres.
  */
 export const getSession = cache(async (): Promise<AuthSession | null> => {
-  return getSessionFromHeaders(await headers());
+  return toActiveSession(await getRawSession());
 });
 
 /**
@@ -54,6 +68,10 @@ export const getSession = cache(async (): Promise<AuthSession | null> => {
  * (e.g. periodic re-checks inside a long-lived streaming response).
  */
 export async function getSessionFromHeaders(requestHeaders: Headers): Promise<AuthSession | null> {
+  // Better Auth reads the clock (`new Date()`) to check expiry. `headers()` can resolve
+  // during a runtime prerender, so defer the lookup to request time to avoid a
+  // "blocking-prerender-current-time" error. Resolves immediately during a real request.
+  await io();
   const result = await auth.api.getSession({
     headers: requestHeaders,
   });
@@ -95,7 +113,7 @@ export async function staffEnquiryBlockedError(): Promise<string | null> {
  * Throws AuthError (401/403) if not signed in or if the account is banned.
  */
 export async function requireUser(): Promise<AuthSession> {
-  const session = await getSession();
+  const session = await getRawSession();
   if (!session) {
     throw new AuthError("UNAUTHENTICATED", "Authentication required.");
   }
@@ -126,7 +144,7 @@ export async function requireRole(
  * Page-level auth guard for Server Components (redirects instead of throwing).
  */
 export async function requirePageUser(redirectTo = "/sign-in"): Promise<AuthSession> {
-  const session = await getSession();
+  const session = await getRawSession();
   if (!session || session.user.banned) {
     redirect(redirectTo);
   }

@@ -130,7 +130,8 @@ export function BookingsLedger({ bookings }: { bookings: SerializedBookingItem[]
       ) : (
         <div className="space-y-4">
           {filtered.map((b) => {
-            const canCancel = b.status === "confirmed" || b.status === "pending_payment";
+            const canCancel =
+              (b.status === "confirmed" || b.status === "pending_payment") && b.isUpcoming;
             const balanceCents = Math.max(0, b.totalCents - b.amountPaidCents);
             return (
               <article

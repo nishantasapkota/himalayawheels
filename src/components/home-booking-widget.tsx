@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useState, useSyncExternalStore } from "react";
 import { toNepalDateString } from "@/lib/nepal-time";
 
 type ZoneOption = {
@@ -11,6 +11,17 @@ type ZoneOption = {
 };
 
 type WidgetTab = "rental" | "airport" | "flight";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Today's Nepal date bounds the date pickers. It is read from the browser clock through
+// useSyncExternalStore: the server render leaves the bounds empty (avoiding a mismatch
+// near midnight), and the snapshot only changes when the Nepal date does.
+const subscribeToClock = () => () => {};
+const readDateBounds = () => {
+  const now = Date.now();
+  return `${toNepalDateString(new Date(now))}|${toNepalDateString(new Date(now + 365 * DAY_MS))}`;
+};
 
 export function HomeBookingWidget({
   airports,
@@ -22,8 +33,11 @@ export function HomeBookingWidget({
   const router = useRouter();
   const [tab, setTab] = useState<WidgetTab>("rental");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const todayNpt = toNepalDateString(new Date());
-  const maxDateNpt = toNepalDateString(new Date(Date.now() + 365 * 24 * 60 * 60 * 1000));
+  const [todayNpt, maxDateNpt] = useSyncExternalStore(
+    subscribeToClock,
+    readDateBounds,
+    () => "|",
+  ).split("|");
 
   // Vehicle rental
   const [pickup, setPickup] = useState("Kathmandu");

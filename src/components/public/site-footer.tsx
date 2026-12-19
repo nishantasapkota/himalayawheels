@@ -70,6 +70,11 @@ export function SiteFooter({
                   Book Online
                 </Link>
               </li>
+              <li>
+                <Link href="/booking/find" className="transition-colors hover:text-white">
+                  Find My Booking
+                </Link>
+              </li>
             </ul>
           </div>
 
