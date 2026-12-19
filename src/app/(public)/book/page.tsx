@@ -38,6 +38,7 @@ async function getCachedWizardCatalog() {
         seatsMax: v.seatsMax,
         bags: v.bags,
         dailyPriceCents: v.dailyPriceCents,
+        allowSelfDrive: v.allowSelfDrive,
         imageUrl: cover.url,
         imageAlt: cover.alt,
       };
@@ -90,6 +91,7 @@ async function BookingWizardLoader({ searchParams }: { searchParams: SearchParam
     category: str(raw.category),
     date: str(raw.date),
     passengers: str(raw.passengers),
+    driverOption: str(raw.driverOption),
   };
 
   return (

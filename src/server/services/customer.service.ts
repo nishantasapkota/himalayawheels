@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { cache } from "react";
 import { env } from "@/config/env";
 import { formatAud, formatNepalDateTime } from "@/lib/formatters";
@@ -9,18 +9,33 @@ import { db, schema } from "@/server/db";
 import { getEmailProvider } from "@/server/integrations/email";
 import { escapeHtml } from "@/server/integrations/email/escape";
 import { getStripeGateway } from "@/server/integrations/stripe";
+import { checkoutSessionIdempotencyKey } from "@/server/integrations/stripe/idempotency";
 import { recordAuditLog } from "@/server/services/audit.service";
+import { emailHasAccount } from "@/server/services/account-lookup.service";
 import {
   buildCheckoutSuccessUrl,
+  buildGuestBookingPath,
+  buildGuestQuoteUrl,
+  buildSecureBookingUrl,
+  checkCustomerCancellationEligibility,
   deriveGuestAccessToken,
   generateBookingReference,
   hashAccessToken,
   isGuestTokenUsable,
+  closeCheckoutSession,
+  closeOpenPaymentRequests,
+  releaseExcessHolds,
   verifyAccessTokenHash,
+  verifyGuestQuoteToken,
 } from "@/server/services/booking.service";
+import { sendBookingLinkEmail } from "@/server/services/email.service";
 import { getSiteSettings } from "@/server/services/cms.service";
 import { createAdminNotification } from "@/server/services/notification.service";
-import { reconcilePendingBookingWithStripe } from "@/server/services/payment.service";
+import {
+  isQuoteBookingSuperseded,
+  reconcilePendingBookingWithStripe,
+} from "@/server/services/payment.service";
+import { buildQuotationPricingLines } from "@/server/validators/admin";
 import { bookingReferenceSchema } from "@/server/validators/booking";
 
 /**
@@ -76,20 +91,37 @@ export async function updateCustomerProfileName(userId: string, name: string) {
   return updated;
 }
 
-export const listCustomerBookings = cache(async (userId: string, userEmail: string) => {
-  const emailLower = userEmail.trim().toLowerCase();
-  return db.query.booking.findMany({
-    where: or(
-      eq(schema.booking.userId, userId),
-      eq(sql`lower(${schema.booking.customerEmail})`, emailLower),
-    ),
-    orderBy: [desc(schema.booking.createdAt)],
-    with: {
-      vehicle: { columns: { name: true, slug: true, category: true, images: true } },
-      tour: { columns: { title: true, slug: true, durationDays: true, images: true } },
-    },
-  });
-});
+export const listCustomerBookings = cache(
+  async (userId: string, userEmail: string) => {
+    const emailLower = userEmail.trim().toLowerCase();
+    return db.query.booking.findMany({
+      where: or(
+        eq(schema.booking.userId, userId),
+        eq(sql`lower(${schema.booking.customerEmail})`, emailLower),
+      ),
+      orderBy: [desc(schema.booking.createdAt)],
+      // Worked out by the database so pages don't read the clock while rendering.
+      extras: {
+        isUpcoming: sql<boolean>`${schema.booking.startAt} >= now()`.as(
+          "is_upcoming",
+        ),
+      },
+      with: {
+        vehicle: {
+          columns: { name: true, slug: true, category: true, images: true },
+        },
+        tour: {
+          columns: {
+            title: true,
+            slug: true,
+            durationDays: true,
+            images: true,
+          },
+        },
+      },
+    });
+  },
+);
 
 export const listCustomerInquiries = cache(async (userEmail: string) => {
   const emailLower = userEmail.trim().toLowerCase();
@@ -106,7 +138,10 @@ export const listCustomerInquiries = cache(async (userEmail: string) => {
  * without loading any rows.
  */
 export const countCustomerBookingsAndInquiries = cache(
-  async (userId: string, userEmail: string): Promise<{ bookings: number; inquiries: number }> => {
+  async (
+    userId: string,
+    userEmail: string,
+  ): Promise<{ bookings: number; inquiries: number }> => {
     const emailLower = userEmail.trim().toLowerCase();
     const [row] = await db
       .select({
@@ -122,7 +157,10 @@ export const countCustomerBookingsAndInquiries = cache(
       })
       .from(sql`(select 1) as _one`);
 
-    return { bookings: Number(row?.bookings ?? 0), inquiries: Number(row?.inquiries ?? 0) };
+    return {
+      bookings: Number(row?.bookings ?? 0),
+      inquiries: Number(row?.inquiries ?? 0),
+    };
   },
 );
 
@@ -133,8 +171,7 @@ export async function cancelBookingByCustomer(params: {
   guestToken?: string;
   reason?: string;
 }): Promise<
-  | { ok: true; freeCancellationEligible: boolean }
-  | { ok: false; error: string }
+  { ok: true; freeCancellationEligible: boolean } | { ok: false; error: string }
 > {
   const refParsed = bookingReferenceSchema.safeParse(params.reference);
   if (!refParsed.success) {
@@ -151,40 +188,89 @@ export async function cancelBookingByCustomer(params: {
     return { ok: false, error: "Booking not found." };
   }
 
-  const ownerByUser = Boolean(params.actorUserId && existing.userId === params.actorUserId);
+  const now = new Date();
+  const ownerByUser = Boolean(
+    params.actorUserId && existing.userId === params.actorUserId,
+  );
   const ownerByEmail = Boolean(
     params.actorEmail &&
-      existing.customerEmail.toLowerCase() === params.actorEmail.trim().toLowerCase(),
+    existing.customerEmail.toLowerCase() ===
+      params.actorEmail.trim().toLowerCase(),
   );
-  // Guest links can only cancel before pick-up and while the token is still within its validity.
   const ownerByToken = Boolean(
     params.guestToken &&
-      isGuestTokenUsable(existing) &&
-      existing.startAt.getTime() > Date.now() &&
-      verifyAccessTokenHash(params.guestToken, existing.accessTokenHash),
+    isGuestTokenUsable(existing, now) &&
+    verifyAccessTokenHash(params.guestToken, existing.accessTokenHash),
   );
 
   if (!ownerByUser && !ownerByEmail && !ownerByToken) {
-    return { ok: false, error: "You are not authorized to cancel this booking." };
+    return {
+      ok: false,
+      error: "You are not authorized to cancel this booking.",
+    };
   }
 
-  if (existing.status !== "confirmed" && existing.status !== "pending_payment") {
-    return { ok: false, error: "This booking can no longer be cancelled." };
+  const eligibility = checkCustomerCancellationEligibility(existing, now);
+  if (!eligibility.ok) {
+    return eligibility;
   }
 
-  const now = new Date();
+  // An unpaid booking's checkout must stop taking payments before it is cancelled, or the
+  // customer could still pay for a cancelled booking from another tab.
+  if (
+    existing.status === "pending_payment" &&
+    existing.stripeCheckoutSessionId
+  ) {
+    let state;
+    try {
+      state = await closeCheckoutSession(existing.stripeCheckoutSessionId);
+    } catch {
+      return {
+        ok: false,
+        error:
+          "We couldn't cancel this booking right now. Please try again in a minute.",
+      };
+    }
+    if (state === "paid_or_processing") {
+      return {
+        ok: false,
+        error:
+          "Your payment for this booking is already being processed, so it can't be cancelled online yet. Refresh in a few minutes, or contact us.",
+      };
+    }
+  }
+  // A balance link we sent for this booking must not take a payment after it is cancelled.
+  let balanceLinks;
+  try {
+    balanceLinks = await closeOpenPaymentRequests(existing.id);
+  } catch {
+    return {
+      ok: false,
+      error:
+        "We couldn't cancel this booking right now. Please try again in a minute.",
+    };
+  }
+  if (balanceLinks === "paid_or_processing") {
+    return {
+      ok: false,
+      error:
+        "Your balance payment for this booking is already being processed, so it can't be cancelled online yet. Refresh in a few minutes, or contact us.",
+    };
+  }
+
+  const cancelledAt = new Date();
   const settings = await getSiteSettings();
   const freeEligible = isWithinFreeCancellationWindow(
     existing.startAt,
     settings.freeCancellationHours,
-    now,
+    cancelledAt,
   );
 
   await db
     .update(schema.booking)
     .set({
       status: "cancelled",
-      cancelledAt: now,
+      cancelledAt,
       cancelledBy: "customer",
       cancellationReason: params.reason?.trim() || "Cancelled by customer",
       expiresAt: null,
@@ -246,6 +332,12 @@ export async function cancelBookingByCustomer(params: {
 /** A quotation can be paid online for this many days after staff send it. */
 export const QUOTATION_VALID_DAYS = 30;
 
+export function quotationExpiresAt(quotedAtIso: string): Date | null {
+  const quotedAtMs = Date.parse(quotedAtIso);
+  if (!Number.isFinite(quotedAtMs)) return null;
+  return new Date(quotedAtMs + QUOTATION_VALID_DAYS * 86_400_000);
+}
+
 function isPgUniqueViolation(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const record = err as { code?: unknown; cause?: { code?: unknown } };
@@ -277,7 +369,7 @@ export async function getCustomerInquiryDetail(params: {
   const emailLower = params.userEmail.trim().toLowerCase();
   const isOwner = inq.email.trim().toLowerCase() === emailLower;
   if (!isOwner && !params.allowAnyEmail) {
-    return { status: "wrong_account" as const, expectedEmailHint: inq.email };
+    return { status: "wrong_account" as const };
   }
 
   let [linkedBooking] = await db
@@ -316,10 +408,16 @@ export async function getCustomerInquiryDetail(params: {
       .limit(1);
 
     if (pendingBooking) {
-      const confirmedNow = await reconcilePendingBookingWithStripe(pendingBooking.id);
+      const confirmedNow = await reconcilePendingBookingWithStripe(
+        pendingBooking.id,
+      );
       if (confirmedNow) {
         const [[reloadedInq], [reloadedBooking]] = await Promise.all([
-          db.select().from(schema.inquiry).where(eq(schema.inquiry.id, inq.id)).limit(1),
+          db
+            .select()
+            .from(schema.inquiry)
+            .where(eq(schema.inquiry.id, inq.id))
+            .limit(1),
           db
             .select({
               id: schema.booking.id,
@@ -345,12 +443,41 @@ export async function getCustomerInquiryDetail(params: {
   };
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function isLiveQuotationCurrent(
+  tx: Tx,
+  inquiryId: string,
+  quoteSnapshot: { totalCents: number; pricingSnapshot: { quotedAt?: string } },
+): Promise<boolean> {
+  const [fresh] = await tx
+    .select({
+      status: schema.inquiry.status,
+      quotation: schema.inquiry.quotation,
+    })
+    .from(schema.inquiry)
+    .where(eq(schema.inquiry.id, inquiryId))
+    .limit(1)
+    .for("update");
+
+  return !isQuoteBookingSuperseded(quoteSnapshot, fresh);
+}
+
 export async function createCheckoutFromInquiryQuotation(params: {
   inquiryId: string;
-  userId: string;
+  /** Null when a guest pays through the emailed quotation link. */
+  userId: string | null;
+  /** The signed-in account's email, or the inquiry email for a verified guest link. */
   userEmail: string;
+  /** Required when the inquiry has no phone number on file. */
+  customerPhone?: string;
+  /** Where Stripe sends the customer if they leave checkout. */
+  cancelUrl?: string;
+  /** Holds this browser started (hold cookie); only these, or the account's, may be released. */
+  browserHoldIds?: readonly string[];
 }): Promise<
-  | { ok: true; checkoutUrl: string; reference: string }
+  /** `bookingId` is for the server action's hold cookie; actions do not return it. */
+  | { ok: true; checkoutUrl: string; reference: string; bookingId: string }
   | { ok: false; error: string }
 > {
   if (!UUID_REGEX.test(params.inquiryId)) {
@@ -371,13 +498,17 @@ export async function createCheckoutFromInquiryQuotation(params: {
   if (inq.email.trim().toLowerCase() !== emailLower) {
     return {
       ok: false,
-      error: "Please sign in with the email address used for this enquiry to proceed to checkout.",
+      error:
+        "Please sign in with the email address used for this enquiry to proceed to checkout.",
     };
   }
 
   const quote = inq.quotation;
   if (!quote) {
-    return { ok: false, error: "No quotation is available for this inquiry yet." };
+    return {
+      ok: false,
+      error: "No quotation is available for this inquiry yet.",
+    };
   }
 
   // Only a live quotation can be paid. Once paid the inquiry becomes `converted`, so a later
@@ -392,8 +523,8 @@ export async function createCheckoutFromInquiryQuotation(params: {
     };
   }
 
-  const quotedAtMs = Date.parse(quote.quotedAt);
-  if (!Number.isFinite(quotedAtMs) || Date.now() - quotedAtMs > QUOTATION_VALID_DAYS * 86_400_000) {
+  const expiresAtQuote = quotationExpiresAt(quote.quotedAt);
+  if (!expiresAtQuote || Date.now() > expiresAtQuote.getTime()) {
     return {
       ok: false,
       error: `This quotation expired after ${QUOTATION_VALID_DAYS} days. Please contact us for an updated quote.`,
@@ -405,17 +536,37 @@ export async function createCheckoutFromInquiryQuotation(params: {
   if (Number.isNaN(startAt.getTime()) || startAt.getTime() <= Date.now()) {
     return {
       ok: false,
-      error: "The quoted trip start date has passed. Please contact us for an updated quote.",
+      error:
+        "The quoted trip start date has passed. Please contact us for an updated quote.",
     };
   }
   if (Number.isNaN(endAt.getTime()) || endAt.getTime() <= startAt.getTime()) {
-    return { ok: false, error: "This quotation has invalid dates. Please contact us." };
+    return {
+      ok: false,
+      error: "This quotation has invalid dates. Please contact us.",
+    };
   }
   if (!Number.isInteger(quote.amountCents) || quote.amountCents <= 0) {
-    return { ok: false, error: "This quotation has an invalid amount. Please contact us." };
+    return {
+      ok: false,
+      error: "This quotation has an invalid amount. Please contact us.",
+    };
   }
 
-  const activeBookings = await db
+  const customerPhone = inq.phone?.trim() || params.customerPhone?.trim();
+  if (!customerPhone || customerPhone.length < 6 || customerPhone.length > 30) {
+    return {
+      ok: false,
+      error:
+        "Please enter a phone or WhatsApp number so our driver can reach you.",
+    };
+  }
+
+  // Every earlier checkout for this quotation that might still take (or has taken) money:
+  // unpaid holds, plus recently expired or cancelled ones whose Stripe session could have
+  // been paid before the webhook arrived. Stripe sessions live at most 24 hours.
+  const earlierCheckoutCutoff = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const relatedBookings = await db
     .select({
       id: schema.booking.id,
       reference: schema.booking.reference,
@@ -426,11 +577,24 @@ export async function createCheckoutFromInquiryQuotation(params: {
     .where(
       and(
         eq(schema.booking.inquiryId, inq.id),
-        inArray(schema.booking.status, ["pending_payment", "confirmed", "completed"]),
+        or(
+          inArray(schema.booking.status, [
+            "pending_payment",
+            "confirmed",
+            "completed",
+          ]),
+          and(
+            inArray(schema.booking.status, ["expired", "cancelled"]),
+            isNotNull(schema.booking.stripeCheckoutSessionId),
+            gt(schema.booking.createdAt, earlierCheckoutCutoff),
+          ),
+        ),
       ),
     );
 
-  const existingConfirmed = activeBookings.find((b) => b.status !== "pending_payment");
+  const existingConfirmed = relatedBookings.find(
+    (b) => b.status === "confirmed" || b.status === "completed",
+  );
   if (existingConfirmed) {
     return {
       ok: false,
@@ -438,26 +602,45 @@ export async function createCheckoutFromInquiryQuotation(params: {
     };
   }
 
-  // A previous checkout for this quotation is still open (e.g. another tab). Expire it at
-  // Stripe first: Stripe refuses if it was already paid, so we never issue a second session
-  // for a quotation that is mid-payment.
-  for (const pending of activeBookings) {
-    if (pending.stripeCheckoutSessionId) {
-      try {
-        await getStripeGateway().expireCheckoutSession(pending.stripeCheckoutSessionId);
-      } catch {
-        return {
-          ok: false,
-          error:
-            "A payment for this quotation is already in progress. Please wait a few minutes and refresh this page.",
-        };
-      }
+  // Ask Stripe about each earlier checkout instead of trusting our own expiry times: a
+  // session can be paid in its last seconds, or still be settling, before the webhook lands.
+  for (const earlier of relatedBookings) {
+    if (!earlier.stripeCheckoutSessionId) continue;
+    let state;
+    try {
+      state = await closeCheckoutSession(earlier.stripeCheckoutSessionId);
+    } catch {
+      return {
+        ok: false,
+        error:
+          "We couldn't check an earlier payment for this quotation. Please try again in a minute.",
+      };
     }
+    if (state === "paid_or_processing") {
+      return {
+        ok: false,
+        error:
+          "We've already received a payment for this quotation and are confirming it. Please check your email, or refresh this page in a few minutes.",
+      };
+    }
+  }
+  for (const pending of relatedBookings) {
+    if (pending.status !== "pending_payment") continue;
     await db
       .update(schema.booking)
       .set({ status: "expired", expiresAt: null })
-      .where(and(eq(schema.booking.id, pending.id), eq(schema.booking.status, "pending_payment")));
+      .where(
+        and(
+          eq(schema.booking.id, pending.id),
+          eq(schema.booking.status, "pending_payment"),
+        ),
+      );
   }
+
+  await releaseExcessHolds(emailLower, {
+    userId: params.userId,
+    browserHoldIds: params.browserHoldIds ?? [],
+  });
 
   const settings = await getSiteSettings();
   const bookingId = crypto.randomUUID();
@@ -466,56 +649,75 @@ export async function createCheckoutFromInquiryQuotation(params: {
   const accessTokenHash = hashAccessToken(rawToken);
   const expiresAt = new Date(Date.now() + settings.holdMinutes * 60 * 1000);
 
+  const quoteSnapshot = {
+    totalCents: quote.amountCents,
+    pricingSnapshot: { quotedAt: quote.quotedAt },
+  };
+
+  let inserted = false;
   try {
-    await db.insert(schema.booking).values({
-      id: bookingId,
-      reference,
-      userId: params.userId,
-      serviceType: "custom",
-      inquiryId: inq.id,
-      pickupLocation: quote.pickupLocation,
-      dropoffLocation: quote.dropoffLocation,
-      startAt,
-      endAt,
-      passengers: quote.passengers,
-      customerName: inq.name,
-      customerEmail: emailLower,
-      customerPhone: inq.phone ?? "+61000000000",
-      notes: quote.notes ? `${inq.message}\n\nQuotation notes: ${quote.notes}` : inq.message,
-      status: "pending_payment",
-      paymentMode: "full",
-      totalCents: quote.amountCents,
-      depositCents: 0,
-      pricingSnapshot: {
-        version: 1,
-        currency: "AUD",
-        lines: [
-          {
-            label: quote.summaryLabel,
-            quantity: 1,
-            unitCents: quote.amountCents,
-            totalCents: quote.amountCents,
-          },
-        ],
-        adjustments: [],
+    inserted = await db.transaction(async (tx) => {
+      if (!(await isLiveQuotationCurrent(tx, inq.id, quoteSnapshot))) {
+        return false;
+      }
+
+      await tx.insert(schema.booking).values({
+        id: bookingId,
+        reference,
+        userId: params.userId,
+        serviceType: "custom",
+        inquiryId: inq.id,
+        pickupLocation: quote.pickupLocation,
+        dropoffLocation: quote.dropoffLocation,
+        startAt,
+        endAt,
+        passengers: quote.passengers,
+        customerName: inq.name,
+        customerEmail: emailLower,
+        customerPhone,
+        notes: quote.notes
+          ? `${inq.message}\n\nQuotation notes: ${quote.notes}`
+          : inq.message,
+        status: "pending_payment",
+        paymentMode: "full",
         totalCents: quote.amountCents,
         depositCents: 0,
-        computedAt: new Date().toISOString(),
-      },
-      expiresAt,
-      accessTokenHash,
+        pricingSnapshot: {
+          version: 1,
+          currency: "AUD",
+          lines: buildQuotationPricingLines(quote),
+          adjustments: [],
+          totalCents: quote.amountCents,
+          depositCents: 0,
+          computedAt: new Date().toISOString(),
+          quotedAt: quote.quotedAt,
+        },
+        expiresAt,
+        accessTokenHash,
+      });
+      return true;
     });
   } catch (err) {
     if (isPgUniqueViolation(err)) {
       return {
         ok: false,
-        error: "A checkout for this quotation was just started. Please refresh the page.",
+        error:
+          "A checkout for this quotation was just started. Please refresh the page.",
       };
     }
     throw err;
   }
 
+  if (!inserted) {
+    return {
+      ok: false,
+      error:
+        "This quotation was just updated. Please refresh the page to review the latest quote.",
+    };
+  }
+
   const baseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+  let createdSessionId: string | null = null;
   try {
     const session = await getStripeGateway().createCheckoutSession({
       bookingId,
@@ -527,24 +729,208 @@ export async function createCheckoutFromInquiryQuotation(params: {
       amountCents: quote.amountCents,
       expiresAt,
       successUrl: buildCheckoutSuccessUrl(reference),
-      cancelUrl: `${baseUrl}/account/inquiries/${encodeURIComponent(inq.id)}`,
+      cancelUrl:
+        params.cancelUrl ??
+        `${baseUrl}/account/inquiries/${encodeURIComponent(inq.id)}`,
+      idempotencyKey: checkoutSessionIdempotencyKey({ bookingId }),
+    });
+    createdSessionId = session.sessionId;
+
+    const attached = await db.transaction(async (tx) => {
+      if (!(await isLiveQuotationCurrent(tx, inq.id, quoteSnapshot))) {
+        await tx
+          .update(schema.booking)
+          .set({ status: "expired", expiresAt: null })
+          .where(
+            and(
+              eq(schema.booking.id, bookingId),
+              eq(schema.booking.status, "pending_payment"),
+            ),
+          );
+        return false;
+      }
+
+      const updated = await tx
+        .update(schema.booking)
+        .set({ stripeCheckoutSessionId: session.sessionId })
+        .where(
+          and(
+            eq(schema.booking.id, bookingId),
+            eq(schema.booking.status, "pending_payment"),
+          ),
+        )
+        .returning({ id: schema.booking.id });
+
+      return updated.length > 0;
     });
 
-    await db
-      .update(schema.booking)
-      .set({ stripeCheckoutSessionId: session.sessionId })
-      .where(eq(schema.booking.id, bookingId));
+    if (!attached) {
+      await getStripeGateway()
+        .expireCheckoutSession(session.sessionId)
+        .catch(() => undefined);
+      return {
+        ok: false,
+        error:
+          "This quotation was updated while starting checkout. Please refresh the page and try again.",
+      };
+    }
 
-    return { ok: true, checkoutUrl: session.url, reference };
+    return { ok: true, checkoutUrl: session.url, reference, bookingId };
   } catch {
+    if (createdSessionId) {
+      await getStripeGateway()
+        .expireCheckoutSession(createdSessionId)
+        .catch(() => undefined);
+    }
     await db
       .update(schema.booking)
       .set({ status: "expired", expiresAt: null })
-      .where(and(eq(schema.booking.id, bookingId), eq(schema.booking.status, "pending_payment")));
+      .where(
+        and(
+          eq(schema.booking.id, bookingId),
+          eq(schema.booking.status, "pending_payment"),
+        ),
+      );
 
     return {
       ok: false,
-      error: "Payment checkout is temporarily unavailable. Please try again shortly.",
+      error:
+        "Payment checkout is temporarily unavailable. Please try again shortly.",
     };
   }
+}
+
+export type GuestQuotationView =
+  | { status: "invalid" }
+  | {
+      status: "ok";
+      inquiry: typeof schema.inquiry.$inferSelect;
+      quoteExpiresAt: Date | null;
+      isExpired: boolean;
+      /** Guest link to the paid booking, once the quotation has been paid. */
+      paidBooking: { reference: string; guestPath: string } | null;
+    };
+
+/** Loads a quotation for someone holding the emailed guest quotation link. */
+export async function getGuestQuotationView(
+  inquiryId: string,
+  token: string | undefined,
+): Promise<GuestQuotationView> {
+  if (!UUID_REGEX.test(inquiryId) || !verifyGuestQuoteToken(inquiryId, token)) {
+    return { status: "invalid" };
+  }
+
+  const detail = await getCustomerInquiryDetail({
+    inquiryId,
+    userEmail: "",
+    allowAnyEmail: true,
+  });
+  if (detail.status !== "ok") return { status: "invalid" };
+
+  const quoteExpiresAt = detail.inquiry.quotation
+    ? quotationExpiresAt(detail.inquiry.quotation.quotedAt)
+    : null;
+
+  return {
+    status: "ok",
+    inquiry: detail.inquiry,
+    quoteExpiresAt,
+    isExpired: Boolean(quoteExpiresAt && Date.now() > quoteExpiresAt.getTime()),
+    paidBooking: detail.confirmedBooking
+      ? {
+          reference: detail.confirmedBooking.reference,
+          guestPath: buildGuestBookingPath(
+            detail.confirmedBooking.id,
+            detail.confirmedBooking.reference,
+          ),
+        }
+      : null,
+  };
+}
+
+/** Starts Stripe Checkout for a quotation from the guest link (no account needed). */
+export async function createCheckoutFromGuestQuotation(params: {
+  inquiryId: string;
+  token: string;
+  customerPhone?: string;
+  /** The signed-in visitor, if any. The booking joins their account only if emails match. */
+  userId?: string | null;
+  userEmail?: string | null;
+  browserHoldIds?: readonly string[];
+}): Promise<
+  | { ok: true; checkoutUrl: string; reference: string; bookingId: string }
+  | { ok: false; error: string }
+> {
+  if (
+    !UUID_REGEX.test(params.inquiryId) ||
+    !verifyGuestQuoteToken(params.inquiryId, params.token)
+  ) {
+    return {
+      ok: false,
+      error:
+        "This quotation link is not valid. Please use the link from your email.",
+    };
+  }
+
+  const [inq] = await db
+    .select({ email: schema.inquiry.email })
+    .from(schema.inquiry)
+    .where(eq(schema.inquiry.id, params.inquiryId))
+    .limit(1);
+  if (!inq) return { ok: false, error: "Inquiry not found." };
+
+  const viewerOwnsInquiry = Boolean(
+    params.userId &&
+    params.userEmail &&
+    params.userEmail.trim().toLowerCase() === inq.email.trim().toLowerCase(),
+  );
+
+  return createCheckoutFromInquiryQuotation({
+    inquiryId: params.inquiryId,
+    userId: viewerOwnsInquiry ? (params.userId ?? null) : null,
+    userEmail: inq.email,
+    customerPhone: params.customerPhone,
+    cancelUrl: buildGuestQuoteUrl(params.inquiryId),
+    browserHoldIds: params.browserHoldIds,
+  });
+}
+
+/**
+ * Re-sends the guest booking link when the reference and email match a booking. Says
+ * nothing about whether they matched, so callers must show the same message either way.
+ */
+export async function resendGuestBookingLinkIfMatch(params: {
+  reference: string;
+  email: string;
+}): Promise<void> {
+  const refParsed = bookingReferenceSchema.safeParse(
+    params.reference.trim().toUpperCase(),
+  );
+  if (!refParsed.success) return;
+  const emailLower = params.email.trim().toLowerCase();
+
+  const [found] = await db
+    .select()
+    .from(schema.booking)
+    .where(
+      and(
+        eq(schema.booking.reference, refParsed.data),
+        eq(sql`lower(${schema.booking.customerEmail})`, emailLower),
+      ),
+    )
+    .limit(1);
+
+  if (!found || found.status === "expired" || !isGuestTokenUsable(found))
+    return;
+
+  await sendBookingLinkEmail({
+    to: found.customerEmail,
+    customerName: found.customerName,
+    reference: found.reference,
+    secureBookingUrl: buildSecureBookingUrl(
+      found.reference,
+      deriveGuestAccessToken(found.id, found.reference),
+    ),
+    customerHasAccount: await emailHasAccount(found.customerEmail),
+  });
 }

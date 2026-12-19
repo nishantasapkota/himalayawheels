@@ -1,16 +1,20 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { z } from "zod";
 import { PRICING_RULES_ENABLED } from "@/lib/constants";
 import { isSiteContentKey } from "@/lib/site-content/sections";
 import { AuthError, requireRole } from "@/server/auth/session";
+import type { InquiryQuotation } from "@/server/db/schema/inquiry";
 import {
   adminCreateBalancePaymentLink,
+  adminCreateDirectQuotation,
   adminCreatePricingRule,
   adminCreateQuotePaymentLink,
   adminDeletePricingRule,
   adminDeleteTransferRate,
   adminRefundBooking,
+  adminResendBookingLink,
   adminSendInquiryQuotation,
   adminToggleTransferZone,
   adminUpdateBookingStatus,
@@ -42,6 +46,7 @@ import {
 import {
   adminCarouselSlideInputSchema,
   adminCreateBalanceLinkSchema,
+  adminCreateDirectQuotationSchema,
   adminCreateQuotePaymentLinkSchema,
   adminDeleteCarouselSlideSchema,
   adminFaqInputSchema,
@@ -89,7 +94,9 @@ export async function updateBookingStatusAction(input: unknown): Promise<ActionR
   }
 }
 
-export async function refundBookingAction(input: unknown): Promise<ActionResult<{ refundId: string }>> {
+export async function refundBookingAction(
+  input: unknown,
+): Promise<ActionResult<{ refundId: string; alreadyIssued: boolean }>> {
   try {
     const session = await requireRole("admin");
     const parsed = adminRefundBookingSchema.safeParse(input);
@@ -104,7 +111,7 @@ export async function refundBookingAction(input: unknown): Promise<ActionResult<
     revalidatePath("/admin");
     revalidatePath("/admin/bookings");
     revalidatePath("/admin/audit-log");
-    return { ok: true, data: { refundId: refund.refundId } };
+    return { ok: true, data: { refundId: refund.refundId, alreadyIssued: refund.replayed } };
   } catch (err) {
     return { ok: false, error: safeError(err) };
   }
@@ -146,6 +153,7 @@ export async function upsertVehicleAction(formData: FormData): Promise<ActionRes
       dailyPriceCents: formData.get("dailyPriceCents"),
       imageUrl: formData.get("imageUrl") || undefined,
       featuresText: formData.get("featuresText") || undefined,
+      allowSelfDrive: formData.get("allowSelfDrive") === "on",
       isActive: formData.get("isActive") === "on",
       sortOrder: formData.get("sortOrder") || 0,
     });
@@ -358,6 +366,7 @@ export async function updateInquiryStatusAction(input: unknown): Promise<ActionR
     );
     revalidatePath("/admin");
     revalidatePath("/admin/inquiries");
+    revalidatePath("/admin/quotations");
     return { ok: true };
   } catch (err) {
     return { ok: false, error: safeError(err) };
@@ -378,7 +387,22 @@ export async function updateInquiryNotesAction(input: unknown): Promise<ActionRe
       parsed.data.adminNotes,
     );
     revalidatePath("/admin/inquiries");
+    revalidatePath("/admin/quotations");
     return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function resendBookingLinkAction(
+  input: unknown,
+): Promise<ActionResult<{ sentTo: string }>> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = z.object({ bookingId: z.string().uuid() }).safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid booking." };
+    const result = await adminResendBookingLink(session.user.id, parsed.data.bookingId);
+    return { ok: true, data: result };
   } catch (err) {
     return { ok: false, error: safeError(err) };
   }
@@ -386,7 +410,9 @@ export async function updateInquiryNotesAction(input: unknown): Promise<ActionRe
 
 export async function sendInquiryQuotationAction(
   input: unknown,
-): Promise<ActionResult<{ quotationUrl: string; inquiryId: string }>> {
+): Promise<
+  ActionResult<{ quotationUrl: string; inquiryId: string; quotation: InquiryQuotation }>
+> {
   try {
     const session = await requireRole(["staff", "admin"]);
     const parsed = adminCreateQuotePaymentLinkSchema.safeParse(input);
@@ -396,8 +422,40 @@ export async function sendInquiryQuotationAction(
 
     const result = await adminSendInquiryQuotation(session.user.id, parsed.data);
     revalidatePath("/admin/inquiries");
+    revalidatePath("/admin/quotations");
     revalidatePath("/account/inquiries");
     revalidatePath(`/account/inquiries/${result.inquiryId}`);
+    return { ok: true, data: result };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function createDirectQuotationAction(
+  input: unknown,
+): Promise<
+  ActionResult<{
+    inquiryId: string;
+    quotationUrl: string;
+    quotation: InquiryQuotation;
+    emailSent: boolean;
+    createdAt: string;
+  }>
+> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminCreateDirectQuotationSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid quotation details.",
+      };
+    }
+
+    const result = await adminCreateDirectQuotation(session.user.id, parsed.data);
+    revalidatePath("/admin/quotations");
+    revalidatePath("/admin/inquiries");
+    revalidatePath("/account/inquiries");
     return { ok: true, data: result };
   } catch (err) {
     return { ok: false, error: safeError(err) };

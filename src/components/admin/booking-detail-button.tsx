@@ -17,6 +17,8 @@ export type AdminBookingDetailItem = {
   customerName: string;
   customerEmail: string;
   customerPhone: string;
+  /** The customer can sign in to manage this booking (else only the emailed guest link). */
+  hasAccount: boolean;
   pickupLocation: string;
   dropoffLocation: string;
   startAt: string;
@@ -41,6 +43,21 @@ export type AdminBookingDetailItem = {
     createdAt: string;
   }[];
 };
+
+export function CustomerAccessBadge({ hasAccount }: { hasAccount: boolean }) {
+  return (
+    <Badge
+      variant="outline"
+      className={
+        hasAccount
+          ? "border-sky-200 bg-sky-50 text-[11px] text-sky-900"
+          : "border-amber-200 bg-amber-50 text-[11px] text-amber-900"
+      }
+    >
+      {hasAccount ? "Account" : "Guest"}
+    </Badge>
+  );
+}
 
 export function BookingDetailButton({ booking }: { booking: AdminBookingDetailItem }) {
   const [open, setOpen] = useState(false);
@@ -96,6 +113,15 @@ export function BookingDetailButton({ booking }: { booking: AdminBookingDetailIt
                 <dt className="text-muted-foreground">Email</dt>
                 <dd className="mt-0.5 break-all font-medium text-foreground">
                   {booking.customerEmail}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-muted-foreground">Manages booking with</dt>
+                <dd className="mt-1 flex items-center gap-2">
+                  <CustomerAccessBadge hasAccount={booking.hasAccount} />
+                  <span className="text-muted-foreground">
+                    {booking.hasAccount ? "Signs in to their account" : "Emailed guest link only"}
+                  </span>
                 </dd>
               </div>
             </dl>

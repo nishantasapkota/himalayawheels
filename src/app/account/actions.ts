@@ -3,6 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getSession, requireUser } from "@/server/auth/session";
+import {
+  readBrowserHoldIds,
+  rememberBrowserHold,
+} from "@/server/checkout-hold-cookie";
 import { enforceActionRateLimit } from "@/server/integrations/ratelimit";
 import {
   cancelBookingByCustomer,
@@ -29,12 +33,18 @@ export async function updateCustomerProfileAction(
 ): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
   const rl = await enforceActionRateLimit("update_profile", 15, 600);
   if (!rl.allowed) {
-    return { ok: false, error: "Too many requests. Please try again in a few minutes." };
+    return {
+      ok: false,
+      error: "Too many requests. Please try again in a few minutes.",
+    };
   }
 
   const parsed = updateProfileSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Please enter a valid name." };
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Please enter a valid name.",
+    };
   }
 
   let session;
@@ -44,7 +54,10 @@ export async function updateCustomerProfileAction(
     return { ok: false, error: "Please sign in again to update your profile." };
   }
 
-  const updated = await updateCustomerProfileName(session.user.id, parsed.data.name);
+  const updated = await updateCustomerProfileName(
+    session.user.id,
+    parsed.data.name,
+  );
   if (!updated) {
     return { ok: false, error: "Could not find your account." };
   }
@@ -57,10 +70,15 @@ export async function updateCustomerProfileAction(
 
 export async function cancelCustomerBookingAction(
   input: unknown,
-): Promise<{ ok: true; freeCancellationEligible: boolean } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; freeCancellationEligible: boolean } | { ok: false; error: string }
+> {
   const rl = await enforceActionRateLimit("cancel_booking", 10, 600);
   if (!rl.allowed) {
-    return { ok: false, error: "Too many requests. Please try again in a few minutes." };
+    return {
+      ok: false,
+      error: "Too many requests. Please try again in a few minutes.",
+    };
   }
 
   const parsed = cancelSchema.safeParse(input);
@@ -87,14 +105,21 @@ export async function cancelCustomerBookingAction(
 
 const quotationCheckoutSchema = z.object({
   inquiryId: z.string().uuid("Invalid inquiry reference."),
+  customerPhone: z.string().trim().max(30).optional(),
 });
 
 export async function checkoutInquiryQuotationAction(
   input: unknown,
-): Promise<{ ok: true; checkoutUrl: string; reference: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; checkoutUrl: string; reference: string }
+  | { ok: false; error: string }
+> {
   const rl = await enforceActionRateLimit("quotation_checkout", 10, 600);
   if (!rl.allowed) {
-    return { ok: false, error: "Too many checkout attempts. Please wait a few minutes." };
+    return {
+      ok: false,
+      error: "Too many checkout attempts. Please wait a few minutes.",
+    };
   }
 
   const parsed = quotationCheckoutSchema.safeParse(input);
@@ -109,9 +134,18 @@ export async function checkoutInquiryQuotationAction(
     return { ok: false, error: "Please sign in to proceed to checkout." };
   }
 
-  return createCheckoutFromInquiryQuotation({
+  const result = await createCheckoutFromInquiryQuotation({
     inquiryId: parsed.data.inquiryId,
     userId: session.user.id,
     userEmail: session.user.email,
+    customerPhone: parsed.data.customerPhone,
+    browserHoldIds: await readBrowserHoldIds(),
   });
+  if (!result.ok) return result;
+  await rememberBrowserHold(result.bookingId);
+  return {
+    ok: true,
+    checkoutUrl: result.checkoutUrl,
+    reference: result.reference,
+  };
 }

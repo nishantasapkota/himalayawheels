@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, RefreshCw } from "lucide-react";
+import { CheckCircle2, Clock, RefreshCw, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -6,7 +6,8 @@ import { BookingStatusBadge } from "@/components/account/booking-status-badge";
 import { Button } from "@/components/ui/button";
 import { formatAud, formatNepalDateTime } from "@/lib/formatters";
 import { getSession } from "@/server/auth/session";
-import { getBookingForViewer } from "@/server/services/booking.service";
+import { emailHasAccount } from "@/server/services/account-lookup.service";
+import { buildGuestBookingPath, getBookingForViewer } from "@/server/services/booking.service";
 import { reconcilePendingBookingWithStripe } from "@/server/services/payment.service";
 
 export const metadata: Metadata = {
@@ -75,19 +76,28 @@ async function BookingSuccessContent({ searchParams }: { searchParams: SearchPar
           We could not verify access to booking <strong className="font-mono">{reference}</strong>.
           Please use the secure link from your confirmation email.
         </p>
-        <Button asChild className="min-h-[44px] rounded-xl bg-[#3d8fce] hover:bg-[#337db8]">
-          <Link href="/">Return Home</Link>
-        </Button>
+        <div className="flex flex-wrap justify-center gap-3">
+          <Button asChild className="min-h-[44px] rounded-xl bg-[#3d8fce] hover:bg-[#337db8]">
+            <Link href="/booking/find">Find my booking</Link>
+          </Button>
+          <Button asChild variant="outline" className="min-h-[44px] rounded-xl">
+            <Link href="/">Return Home</Link>
+          </Button>
+        </div>
       </div>
     );
   }
 
   const isConfirmed = booking.status === "confirmed";
-  // Signed-in owners can open the receipt directly; guests use the secure link in their email.
-  const canOpenReceipt = Boolean(token || session);
-  const detailHref = token
-    ? `/booking/${encodeURIComponent(booking.reference)}?token=${encodeURIComponent(token)}`
+  // Guests reach this page through the Stripe session id (only the paying browser has it)
+  // or their emailed link, so they get the same secure link we email them.
+  const isGuestViewer =
+    booking.grantedBy === "token" || booking.grantedBy === "checkout_session";
+  const detailHref = isGuestViewer
+    ? buildGuestBookingPath(booking.id, booking.reference)
     : `/booking/${encodeURIComponent(booking.reference)}`;
+  const offerAccount = !session && isConfirmed;
+  const customerHasAccount = offerAccount ? await emailHasAccount(booking.customerEmail) : false;
   const refreshParams = new URLSearchParams({ reference: booking.reference });
   if (token) refreshParams.set("token", token);
   if (checkoutSessionId) refreshParams.set("session_id", checkoutSessionId);
@@ -164,19 +174,54 @@ async function BookingSuccessContent({ searchParams }: { searchParams: SearchPar
               </Link>
             </Button>
           ) : null}
-          {canOpenReceipt ? (
-            <Button
-              asChild
-              className="min-h-[44px] rounded-xl bg-[#3d8fce] px-6 hover:bg-[#337db8] active:scale-[0.98]"
-            >
-              <Link href={detailHref}>View full booking receipt</Link>
-            </Button>
-          ) : (
+          <Button
+            asChild
+            className="min-h-[44px] rounded-xl bg-[#3d8fce] px-6 hover:bg-[#337db8] active:scale-[0.98]"
+          >
+            <Link href={detailHref}>View / manage booking</Link>
+          </Button>
+          {isGuestViewer ? (
             <p className="w-full text-center text-xs text-muted-foreground">
-              Use the secure link in your confirmation email to view or manage this booking.
+              We&apos;ve also emailed this link to <strong>{booking.customerEmail}</strong>. Keep it
+              private: anyone with the link can view and cancel this booking.
             </p>
-          )}
+          ) : null}
         </div>
+
+        {offerAccount ? (
+          <div className="flex flex-col gap-3 rounded-2xl border border-border bg-secondary/35 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-[#3d8fce]" aria-hidden="true" />
+              {customerHasAccount ? (
+                <p className="text-sm text-muted-foreground">
+                  <strong className="font-semibold text-[#1f2b4d]">
+                    This booking is in your account.
+                  </strong>{" "}
+                  Sign in with {booking.customerEmail} to see all your bookings in one place.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  <strong className="font-semibold text-[#1f2b4d]">
+                    Create an account to manage all your bookings.
+                  </strong>{" "}
+                  Use {booking.customerEmail} and this booking will be there automatically.
+                  It&apos;s optional.
+                </p>
+              )}
+            </div>
+            <Button asChild variant="outline" className="min-h-[44px] shrink-0 rounded-xl">
+              <Link
+                href={
+                  customerHasAccount
+                    ? `/sign-in?next=${encodeURIComponent("/account/bookings")}`
+                    : `/sign-up?next=${encodeURIComponent("/account/bookings")}`
+                }
+              >
+                {customerHasAccount ? "Sign in" : "Create account"}
+              </Link>
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

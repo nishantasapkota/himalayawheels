@@ -14,6 +14,7 @@ import {
   VEHICLE_CATEGORIES,
 } from "@/lib/constants";
 import { sitePathImageSchema } from "@/lib/site-content/schema";
+import type { InquiryQuotationItem } from "@/server/db/schema/inquiry";
 
 const slugSchema = z
   .string()
@@ -23,6 +24,14 @@ const slugSchema = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Slug must be lowercase letters, numbers, and hyphens");
 
 const uuidSchema = z.string().uuid();
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((v) => (v ? v : undefined));
 
 export const adminBookingFilterSchema = z.object({
   status: z.enum(BOOKING_STATUSES).optional(),
@@ -37,6 +46,8 @@ export const adminUpdateBookingStatusSchema = z.object({
 
 export const adminRefundBookingSchema = z.object({
   bookingId: uuidSchema,
+  /** One id per refund form, so a repeated submit can't refund twice. */
+  requestId: uuidSchema,
   amountCents: z.coerce.number().int().min(1).optional(),
   reason: z.string().trim().min(3, "Provide a short refund reason").max(300),
 });
@@ -59,6 +70,7 @@ export const adminVehicleInputSchema = z.object({
   dailyPriceCents: z.coerce.number().int().min(0).max(10_000_000),
   imageUrl: z.string().trim().max(300).optional(),
   featuresText: z.string().trim().max(1000).optional(),
+  allowSelfDrive: z.boolean().default(false),
   isActive: z.boolean().default(true),
   sortOrder: z.coerce.number().int().min(0).max(999).default(0),
 });
@@ -194,17 +206,192 @@ export const adminInquiryNotesSchema = z.object({
   adminNotes: z.string().trim().max(2000),
 });
 
-export const adminCreateQuotePaymentLinkSchema = z.object({
-  inquiryId: uuidSchema,
-  amountCents: z.coerce.number().int().min(100).max(50_000_000),
-  pickupLocation: z.string().trim().min(2).max(180),
-  dropoffLocation: z.string().trim().min(2).max(180),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  passengers: z.coerce.number().int().min(1).max(60),
-  summaryLabel: z.string().trim().min(3).max(160),
-  notes: z.string().trim().max(1500).optional(),
+const QUOTATION_MIN_TOTAL_CENTS = 100;
+const QUOTATION_MAX_TOTAL_CENTS = 50_000_000;
+
+export function calculateQuotationTotalCents(
+  items: readonly InquiryQuotationItem[],
+): number {
+  return items.reduce((sum, item) => sum + item.priceCents, 0);
+}
+
+export function buildQuotationPricingLines(quotation: {
+  summaryLabel: string;
+  amountCents: number;
+  items?: readonly InquiryQuotationItem[];
+}): Array<{ label: string; quantity: number; unitCents: number; totalCents: number }> {
+  if (quotation.items && quotation.items.length > 0) {
+    return quotation.items.map((item) => ({
+      label: item.name,
+      quantity: 1,
+      unitCents: item.priceCents,
+      totalCents: item.priceCents,
+    }));
+  }
+  return [
+    {
+      label: quotation.summaryLabel,
+      quantity: 1,
+      unitCents: quotation.amountCents,
+      totalCents: quotation.amountCents,
+    },
+  ];
+}
+
+export const quotationItemInputSchema = z.object({
+  name: z.string().trim().min(1, "Item name is required").max(160),
+  priceCents: z.coerce
+    .number()
+    .int("Price must be a whole number of cents")
+    .min(0, "Item price must be $0 or more")
+    .max(QUOTATION_MAX_TOTAL_CENTS),
 });
+
+export const quotationItemsListSchema = z
+  .array(quotationItemInputSchema)
+  .min(1, "Add at least one invoice line item")
+  .max(30, "Maximum 30 line items per quotation");
+
+const legacyQuotationAmountCentsSchema = z.coerce
+  .number()
+  .int("Amount must be a whole number of cents")
+  .min(QUOTATION_MIN_TOTAL_CENTS, "Total invoice amount must be at least $1.00 AUD")
+  .max(QUOTATION_MAX_TOTAL_CENTS, "Total invoice amount cannot exceed $500,000.00 AUD");
+
+export const adminCreateQuotePaymentLinkSchema = z
+  .object({
+    inquiryId: uuidSchema,
+    items: quotationItemsListSchema.optional(),
+    amountCents: z.unknown().optional(),
+    pickupLocation: z.string().trim().min(2).max(180),
+    dropoffLocation: z.string().trim().min(2).max(180),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    passengers: z.coerce.number().int().min(1).max(60),
+    summaryLabel: z.string().trim().min(3).max(160),
+    notes: z.string().trim().max(1500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.items !== undefined) {
+      const totalCents = calculateQuotationTotalCents(data.items);
+      if (totalCents < QUOTATION_MIN_TOTAL_CENTS) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items"],
+          message: "Total invoice amount must be at least $1.00 AUD",
+        });
+      } else if (totalCents > QUOTATION_MAX_TOTAL_CENTS) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items"],
+          message: "Total invoice amount cannot exceed $500,000.00 AUD",
+        });
+      }
+      return;
+    }
+
+    if (data.amountCents === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: "Add at least one invoice line item",
+      });
+      return;
+    }
+
+    const parsedAmount = legacyQuotationAmountCentsSchema.safeParse(data.amountCents);
+    if (!parsedAmount.success) {
+      for (const issue of parsedAmount.error.issues) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["amountCents"],
+          message: issue.message,
+        });
+      }
+    }
+  })
+  .transform((data) => {
+    const amountCents =
+      data.items !== undefined
+        ? calculateQuotationTotalCents(data.items)
+        : legacyQuotationAmountCentsSchema.parse(data.amountCents);
+    return {
+      ...data,
+      amountCents,
+    };
+  });
+
+export const QUOTATION_ADMIN_STATUSES = ["quoted", "converted", "closed"] as const;
+export type QuotationAdminStatus = (typeof QUOTATION_ADMIN_STATUSES)[number];
+
+export const adminQuotationFilterSchema = z.object({
+  status: z.enum(QUOTATION_ADMIN_STATUSES).optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+});
+
+export const adminCreateDirectQuotationSchema = z
+  .object({
+    customerName: z.string().trim().min(2, "Customer name is required").max(120),
+    customerEmail: z
+      .string()
+      .trim()
+      .pipe(z.email("Enter a valid customer email address"))
+      .transform((v) => v.toLowerCase()),
+    customerPhone: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v : undefined))
+      .pipe(
+        z
+          .string()
+          .min(6, "Phone number must be at least 6 characters")
+          .max(30, "Phone number must be at most 30 characters")
+          .optional(),
+      ),
+    summaryLabel: z
+      .string()
+      .trim()
+      .min(3, "Quotation title must be at least 3 characters")
+      .max(160),
+    pickupLocation: z.string().trim().min(2, "Pick-up location is required").max(180),
+    dropoffLocation: z.string().trim().min(2, "Drop-off location is required").max(180),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Start date must be YYYY-MM-DD"),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "End date must be YYYY-MM-DD"),
+    passengers: z.coerce.number().int().min(1).max(60),
+    items: quotationItemsListSchema,
+    notes: optionalText(1500),
+    adminNotes: optionalText(2000),
+  })
+  .superRefine((data, ctx) => {
+    if (data.endDate < data.startDate) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["endDate"],
+        message: "End date must be on or after the start date",
+      });
+    }
+
+    const totalCents = calculateQuotationTotalCents(data.items);
+    if (totalCents < QUOTATION_MIN_TOTAL_CENTS) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: "Total invoice amount must be at least $1.00 AUD",
+      });
+    } else if (totalCents > QUOTATION_MAX_TOTAL_CENTS) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: "Total invoice amount cannot exceed $500,000.00 AUD",
+      });
+    }
+  })
+  .transform((data) => ({
+    ...data,
+    amountCents: calculateQuotationTotalCents(data.items),
+  }));
 
 export const adminFaqInputSchema = z.object({
   id: uuidSchema.optional(),
@@ -226,14 +413,6 @@ export const adminGuideInputSchema = z.object({
   coverImageUrl: sitePathImageSchema.optional(),
   coverImageAlt: z.string().trim().max(200).optional(),
 });
-
-const optionalText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .optional()
-    .transform((v) => (v ? v : undefined));
 
 export const CAROUSEL_MAX_HIGHLIGHTS = 4;
 

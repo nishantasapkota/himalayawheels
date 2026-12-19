@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { cacheLife, cacheTag } from "next/cache";
 import { Suspense } from "react";
 import { HomeBookingWidget } from "@/components/home-booking-widget";
@@ -385,7 +386,7 @@ export default async function HomePage() {
           <a className="skip-link" href="#top">
             Skip to content
           </a>
-          <a className="nav__logo" href="/" aria-label="Himalaya Wheels — Home">
+          <Link className="nav__logo" href="/" aria-label="Himalaya Wheels — Home">
             <img
               src="/images/logo.png"
               alt="Himalaya Wheels"
@@ -393,10 +394,10 @@ export default async function HomePage() {
               height={48}
               decoding="async"
             />
-          </a>
+          </Link>
           <nav className="nav__links" aria-label="Main">
             <div className="nav__item">
-              <a className="nav__link" href="/vehicles">
+              <Link className="nav__link" href="/vehicles">
                 Vehicles{" "}
                 <svg className="chev" viewBox="0 0 12 12" aria-hidden="true">
                   <path
@@ -408,90 +409,90 @@ export default async function HomePage() {
                     strokeLinejoin="round"
                   />
                 </svg>
-              </a>
+              </Link>
               <div className="nav__menu">
                 <div className="wrap grid">
                   <div className="menu-col span-4">
                     <p className="t-label">Vehicle hire</p>
-                    <a href="/vehicles">
+                    <Link href="/vehicles">
                       All {vehicles.length} vehicles
                       <span>Sedans, 4WDs, vans, and minibuses</span>
-                    </a>
-                    <a href="/vehicles?category=jeep_4wd">
+                    </Link>
+                    <Link href="/vehicles?category=jeep_4wd">
                       Mountain 4WD fleet
                       <span>High-clearance diesel for passes</span>
-                    </a>
-                    <a href="/vehicles?category=ev">
+                    </Link>
+                    <Link href="/vehicles?category=ev">
                       Valley electric SUV
                       <span>Kathmandu, Patan, and Bhaktapur</span>
-                    </a>
+                    </Link>
                   </div>
                   <div className="menu-col span-4">
                     <p className="t-label">Fixed corridors</p>
-                    <a href="/airport-transfer">
+                    <Link href="/airport-transfer">
                       Airport transfers
                       <span>KTM, PKR, and BWA fixed AUD rates</span>
-                    </a>
-                    <a href="/tours">
+                    </Link>
+                    <Link href="/tours">
                       Multi-day overland tours
                       <span>Pokhara, Chitwan, and Upper Mustang</span>
-                    </a>
-                    <a href="/flight-inquiry">
+                    </Link>
+                    <Link href="/flight-inquiry">
                       Nepal flight inquiry
                       <span>Domestic flights alongside road legs</span>
-                    </a>
+                    </Link>
                   </div>
                   <div className="menu-col span-4">
                     <p className="t-label">Planning</p>
-                    <a href="/travel-guide">
+                    <Link href="/travel-guide">
                       Nepal travel guide
                       <span>Road advice and KTM arrival notes</span>
-                    </a>
-                    <a href="/cancellation-policy">
+                    </Link>
+                    <Link href="/cancellation-policy">
                       Cancellation terms
                       <span>Full refund 24h before NPT pickup</span>
-                    </a>
-                    <a href="/contact">
+                    </Link>
+                    <Link href="/contact">
                       Contact dispatch
                       <span>Family bookings from Australia</span>
-                    </a>
+                    </Link>
                   </div>
                 </div>
               </div>
             </div>
             <div className="nav__item">
-              <a className="nav__link" href="/tours">
+              <Link className="nav__link" href="/tours">
                 <RollText>Tours</RollText>
-              </a>
+              </Link>
             </div>
             <div className="nav__item">
-              <a className="nav__link" href="/airport-transfer">
+              <Link className="nav__link" href="/airport-transfer">
                 <RollText>Transfers</RollText>
-              </a>
+              </Link>
             </div>
             <div className="nav__item">
-              <a className="nav__link" href="/travel-guide">
+              <Link className="nav__link" href="/travel-guide">
                 <RollText>Guides</RollText>
-              </a>
+              </Link>
             </div>
             <div className="nav__item">
-              <a className="nav__link" href="/faq">
+              <Link className="nav__link" href="/faq">
                 <RollText>FAQ</RollText>
-              </a>
+              </Link>
             </div>
             <div className="nav__item">
-              <a className="nav__link" href="/contact">
+              <Link className="nav__link" href="/contact">
                 <RollText>Contact</RollText>
-              </a>
+              </Link>
             </div>
           </nav>
           <div className="nav__actions">
-            <a className="nav__link" href="/account">
+            <Link className="nav__link" href="/account">
               <RollText>Account</RollText>
-            </a>
-            <a className="btn btn--primary" href="/book" data-magnetic="">
+            </Link>
+            <Link className="btn btn--primary" href="/book" data-magnetic="">
               Book a vehicle
-            </a>
+            </Link>
           </div>
           <button
             className="nav__toggle"
@@ -589,21 +590,21 @@ export default async function HomePage() {
           </div>
         </section>
 
-        {/* Screen 2: Editorial 2x2 fleet showcase */}
-        <section className="section" id="fleet" aria-labelledby="fleet-h">
+        {/* Screen 2: Fixed-rate airport transfers */}
+        <section className="section" id="transfers" aria-labelledby="transfers-h">
           <div className="wrap">
             <div className="section-head section-head--row">
               <div>
-                <h2 id="fleet-h" data-reveal="lines">
-                  {fleetHead.heading}
+                <h2 id="transfers-h" data-reveal="lines">
+                  {transfersHead.heading}
                 </h2>
-                <p data-reveal="fade">{fleetHead.lead}</p>
+                <p data-reveal="fade">{transfersHead.lead}</p>
               </div>
-              <a className="link" href="/vehicles" data-reveal="fade">
-                {fleetHead.linkLabel}
-              </a>
+              <Link className="link" href="/airport-transfer" data-reveal="fade">
+                {transfersHead.linkLabel}
+              </Link>
             </div>
-            <HomeFleetCarousel items={fleetSlides} />
+            <HomeTransfersShowcase rates={transferRatesShowcase} />
           </div>
         </section>
 
@@ -656,16 +657,16 @@ export default async function HomePage() {
                 </h2>
                 <p data-reveal="fade">{toursHead.lead}</p>
               </div>
-              <a className="link" href="/tours" data-reveal="fade">
+              <Link className="link" href="/tours" data-reveal="fade">
                 {toursHead.linkLabel}
-              </a>
+              </Link>
             </div>
             <div className="hw-hscroll__viewport">
               <div className="hw-hscroll__track" data-hscroll-track="">
                 {tours.map((tour) => {
                   const media = tourMedia(tour);
                   return (
-                    <a
+                    <Link
                       key={tour.id}
                       className="tile"
                       href={`/tours/${tour.slug}`}
@@ -694,17 +695,17 @@ export default async function HomePage() {
                         {VEHICLE_CATEGORY_LABELS[tour.vehicleType]}
                       </p>
                       <p>{media.summary}</p>
-                    </a>
+                    </Link>
                   );
                 })}
-                <a className="hw-hscroll__end" href="/tours" data-cursor="View">
+                <Link className="hw-hscroll__end" href="/tours" data-cursor="View">
                   <div>
                     <p className="t-label">{toursHead.endLabel}</p>
                     <h3>{toursHead.endHeading}</h3>
                     <p>{toursHead.endBody}</p>
                   </div>
                   <span className="link">{toursHead.endLinkLabel}</span>
-                </a>
+                </Link>
               </div>
             </div>
             <div className="hw-hscroll__bar" aria-hidden="true">
@@ -713,21 +714,21 @@ export default async function HomePage() {
           </div>
         </section>
 
-        {/* Screen 5: Fixed-rate airport transfers */}
-        <section className="section" id="transfers" aria-labelledby="transfers-h">
+        {/* Screen 5: Editorial fleet carousel */}
+        <section className="section" id="fleet" aria-labelledby="fleet-h">
           <div className="wrap">
             <div className="section-head section-head--row">
               <div>
-                <h2 id="transfers-h" data-reveal="lines">
-                  {transfersHead.heading}
+                <h2 id="fleet-h" data-reveal="lines">
+                  {fleetHead.heading}
                 </h2>
-                <p data-reveal="fade">{transfersHead.lead}</p>
+                <p data-reveal="fade">{fleetHead.lead}</p>
               </div>
-              <a className="link" href="/airport-transfer" data-reveal="fade">
-                {transfersHead.linkLabel}
-              </a>
+              <Link className="link" href="/vehicles" data-reveal="fade">
+                {fleetHead.linkLabel}
+              </Link>
             </div>
-            <HomeTransfersShowcase rates={transferRatesShowcase} />
+            <HomeFleetCarousel items={fleetSlides} />
           </div>
         </section>
 
@@ -742,9 +743,9 @@ export default async function HomePage() {
                   </h2>
                   <p data-reveal="fade">{journalHead.lead}</p>
                 </div>
-                <a className="link" href="/travel-guide" data-reveal="fade">
+                <Link className="link" href="/travel-guide" data-reveal="fade">
                   {journalHead.linkLabel}
-                </a>
+                </Link>
               </div>
               <div className="hw-journal" data-reveal="stagger" data-stagger="0.12">
                 {guides.map((post, idx) => {
@@ -770,7 +771,7 @@ export default async function HomePage() {
                       }).format(post.publishedAt)
                     : null;
                   return (
-                    <a
+                    <Link
                       key={post.id}
                       className={`hw-journal__card${idx === 0 ? " is-lead" : ""}`}
                       href={`/travel-guide/${post.slug}`}
@@ -831,7 +832,7 @@ export default async function HomePage() {
                           </svg>
                         </span>
                       </div>
-                    </a>
+                    </Link>
                   );
                 })}
               </div>
@@ -966,28 +967,28 @@ export default async function HomePage() {
                 />
               </a>
               <address className="hw-footer__address">{footer.homeAddress}</address>
-              <a className="link" href="/contact">
+              <Link className="link" href="/contact">
                 Contact our dispatch team
-              </a>
+              </Link>
             </div>
 
             <nav className="hw-footer__nav" aria-label="Footer navigation">
               <h3>Explore</h3>
               <ul>
                 <li>
-                  <a href="/vehicles">Vehicles</a>
+                  <Link href="/vehicles">Vehicles</Link>
                 </li>
                 <li>
-                  <a href="/tours">Overland tours</a>
+                  <Link href="/tours">Overland tours</Link>
                 </li>
                 <li>
-                  <a href="/airport-transfer">Airport transfers</a>
+                  <Link href="/airport-transfer">Airport transfers</Link>
                 </li>
                 <li>
-                  <a href="/travel-guide">Travel guides</a>
+                  <Link href="/travel-guide">Travel guides</Link>
                 </li>
                 <li>
-                  <a href="/faq">FAQ</a>
+                  <Link href="/faq">FAQ</Link>
                 </li>
               </ul>
             </nav>
@@ -1010,8 +1011,8 @@ export default async function HomePage() {
           <div className="hw-footer__legal">
             <span className="footer__legal-copy">
               <span>&copy; {copyrightYear} Himalaya Wheels</span>
-              <a href="/privacy-policy">Privacy</a>
-              <a href="/terms">Terms</a>
+              <Link href="/privacy-policy">Privacy</Link>
+              <Link href="/terms">Terms</Link>
               <a className="credits" href="/credits.html">
                 Photographs via Wikimedia Commons
               </a>

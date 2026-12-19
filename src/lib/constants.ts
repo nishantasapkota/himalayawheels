@@ -176,6 +176,14 @@ export type PaymentRequestStatus = (typeof PAYMENT_REQUEST_STATUSES)[number];
 export const DRIVING_AREAS = ["within_valley", "outside_valley"] as const;
 export type DrivingArea = (typeof DRIVING_AREAS)[number];
 
+export const DRIVER_OPTIONS = ["with_driver", "self_drive"] as const;
+export type DriverOption = (typeof DRIVER_OPTIONS)[number];
+
+export const DRIVER_OPTION_LABELS: Record<DriverOption, string> = {
+  with_driver: "With driver",
+  self_drive: "Self-drive",
+};
+
 export const TRANSFER_DIRECTIONS = ["arrival", "departure", "round_trip"] as const;
 export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
 

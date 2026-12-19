@@ -19,7 +19,6 @@ import {
   InquiriesInboxWorkspace,
 } from "@/components/admin/inquiries-inbox-workspace";
 import { Button } from "@/components/ui/button";
-import { env } from "@/config/env";
 import {
   INQUIRY_STATUS_LABELS,
   INQUIRY_STATUSES,
@@ -32,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { requirePageRole } from "@/server/auth/session";
 import { listInquiriesAdminPaginated } from "@/server/services/admin.service";
 import { adminInquiryFilterSchema } from "@/server/validators/admin";
+import { buildGuestQuoteUrl } from "@/server/services/booking.service";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -107,6 +107,7 @@ async function InquiriesContent({ searchParams }: { searchParams: SearchParams }
     status: inq.status,
     adminNotes: inq.adminNotes,
     createdAt: inq.createdAt.toISOString(),
+    guestQuoteUrl: buildGuestQuoteUrl(inq.id),
   }));
 
   const prevPageHref =
@@ -285,7 +286,6 @@ async function InquiriesContent({ searchParams }: { searchParams: SearchParams }
         totalPages={result.totalPages}
         prevPageHref={prevPageHref}
         nextPageHref={nextPageHref}
-        appUrl={env.NEXT_PUBLIC_APP_URL}
       />
     </div>
   );

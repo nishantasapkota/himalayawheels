@@ -43,6 +43,7 @@ async function getCachedAllVehicles(): Promise<ExplorerVehicle[]> {
       transmission: v.transmission,
       fuelType: v.fuelType,
       dailyPriceCents: v.dailyPriceCents,
+      allowSelfDrive: v.allowSelfDrive,
       coverUrl: cover.url,
       coverAlt: cover.alt,
     };
@@ -51,11 +52,20 @@ async function getCachedAllVehicles(): Promise<ExplorerVehicle[]> {
 
 async function VehiclesCatalogLoader({ searchParams }: { searchParams: SearchParams }) {
   const [vehicles, raw] = await Promise.all([getCachedAllVehicles(), searchParams]);
+  const rawSelfDrive = firstValue(raw.selfDrive).toLowerCase();
+  const rawDriver = firstValue(raw.driver).toLowerCase();
+  const initialDriverMode =
+    rawSelfDrive === "true" || rawSelfDrive === "1" || rawDriver === "self_drive"
+      ? "self_drive"
+      : rawDriver === "with_driver"
+        ? "with_driver"
+        : "all";
   return (
     <VehiclesExplorer
       vehicles={vehicles}
       initialCategory={firstValue(raw.category)}
       initialQuery={firstValue(raw.q)}
+      initialDriverMode={initialDriverMode}
     />
   );
 }

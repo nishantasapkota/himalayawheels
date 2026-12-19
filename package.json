@@ -16,7 +16,8 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx src/server/db/seed.ts",
     "db:seed-carousel": "tsx src/server/db/seed-carousel.ts",
-    "db:seed-admin": "tsx src/server/db/seed-admin.ts"
+    "db:seed-admin": "tsx src/server/db/seed-admin.ts",
+    "db:seed-inquiries": "tsx src/server/db/seed-inquiries.ts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

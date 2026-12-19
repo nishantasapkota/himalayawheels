@@ -19,12 +19,21 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserRound,
   Users,
 } from "lucide-react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState, useTransition } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import {
   createCheckoutBookingAction,
   previewPriceAction,
@@ -34,6 +43,7 @@ import {
   type PricePreviewActionResult,
 } from "@/app/(public)/book/actions";
 import { submitFlightInquiryAction } from "@/app/(public)/contact/actions";
+import type { PricePreviewInput } from "@/server/validators/booking";
 import {
   FLIGHT_AIRPORT_PRESETS,
   LocationSelect,
@@ -51,6 +61,7 @@ import {
   CUSTOM_ADDRESS_OPTION,
   VEHICLE_CATEGORIES,
   VEHICLE_CATEGORY_LABELS,
+  type DriverOption,
   type DrivingArea,
   type TransferDirection,
   type TransmissionPreference,
@@ -67,6 +78,7 @@ export type WizardVehicle = {
   seatsMax: number;
   bags: number;
   dailyPriceCents: number;
+  allowSelfDrive: boolean;
   imageUrl: string;
   imageAlt: string;
 };
@@ -104,6 +116,7 @@ export type WizardPrefill = {
   category?: string;
   date?: string;
   passengers?: string;
+  driverOption?: string;
 };
 
 export type WizardUser = {
@@ -397,16 +410,7 @@ function SegmentedControl<T extends string>({
   );
 }
 
-export function BookingWizard({
-  vehicles,
-  tours,
-  airports,
-  areas,
-  holdMinutes,
-  freeCancellationHours,
-  prefill,
-  currentUser,
-}: {
+type BookingWizardProps = {
   vehicles: WizardVehicle[];
   tours: WizardTour[];
   airports: WizardZone[];
@@ -415,77 +419,139 @@ export function BookingWizard({
   freeCancellationHours: number;
   prefill: WizardPrefill;
   currentUser: WizardUser | null;
-}) {
+};
+
+// The saved draft never changes while this page is open (it is written just before
+// leaving for sign-in), so there is nothing to subscribe to.
+const subscribeToDraft = () => () => {};
+
+function readDraftSnapshot(): string | null {
+  try {
+    return sessionStorage.getItem(DRAFT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function parseDraft(raw: string | null): Partial<BookingDraft> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Partial<BookingDraft>) : null;
+  } catch {
+    return null; // Ignore malformed storage entries
+  }
+}
+
+/**
+ * Restores a fixed-price booking draft saved before sign-in / sign-up. The draft lives in
+ * sessionStorage, which the server can't read, so the form first renders without it and
+ * remounts with it once the browser snapshot is available.
+ */
+export function BookingWizard(props: BookingWizardProps) {
+  const draftRaw = useSyncExternalStore(subscribeToDraft, readDraftSnapshot, () => null);
+  const draft = useMemo(() => parseDraft(draftRaw), [draftRaw]);
+  return <BookingWizardForm key={draft ? "restored" : "fresh"} {...props} draft={draft} />;
+}
+
+function BookingWizardForm({
+  vehicles,
+  tours,
+  airports,
+  areas,
+  holdMinutes,
+  freeCancellationHours,
+  prefill,
+  currentUser,
+  draft,
+}: BookingWizardProps & { draft: Partial<BookingDraft> | null }) {
   const router = useRouter();
-  const [tab, setTab] = useState<WizardTab>(() => resolveInitialTab(prefill));
+  const d: Partial<BookingDraft> = draft ?? {};
+  const [tab, setTab] = useState<WizardTab>(() =>
+    d.tab && isFixedPriceTab(d.tab) ? d.tab : resolveInitialTab(prefill),
+  );
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [submittedEnquiry, setSubmittedEnquiry] = useState<SubmittedEnquiryState | null>(null);
 
   // Airport transfer fields (fixed-price when preset rate exists; enquiry when custom or unpriced)
   const [direction, setDirection] = useState<TransferDirection>(
-    prefill.direction === "departure" || prefill.direction === "round_trip"
-      ? prefill.direction
-      : "arrival",
+    d.direction ||
+      (prefill.direction === "departure" || prefill.direction === "round_trip"
+        ? prefill.direction
+        : "arrival"),
   );
   const [airportSlug, setAirportSlug] = useState(() => {
+    if (d.airportSlug) return d.airportSlug;
     if (prefill.airport && airports.some((a) => a.slug === prefill.airport)) {
       return prefill.airport;
     }
     return airports[0]?.slug ?? CUSTOM_ADDRESS_OPTION;
   });
-  const [customAirportName, setCustomAirportName] = useState("");
+  const [customAirportName, setCustomAirportName] = useState(d.customAirportName ?? "");
 
   const [destinationSlug, setDestinationSlug] = useState(() => {
+    if (d.destinationSlug) return d.destinationSlug;
     if (prefill.destination === CUSTOM_ADDRESS_OPTION) return CUSTOM_ADDRESS_OPTION;
     if (prefill.destination && areas.some((a) => a.slug === prefill.destination)) {
       return prefill.destination;
     }
     return areas[0]?.slug ?? CUSTOM_ADDRESS_OPTION;
   });
-  const [customDestinationName, setCustomDestinationName] = useState("");
+  const [customDestinationName, setCustomDestinationName] = useState(
+    d.customDestinationName ?? "",
+  );
 
   const [transferCategory, setTransferCategory] = useState<VehicleCategory>(
-    VEHICLE_CATEGORIES.includes(prefill.category as VehicleCategory)
-      ? (prefill.category as VehicleCategory)
-      : "sedan_suv",
+    d.transferCategory ||
+      (VEHICLE_CATEGORIES.includes(prefill.category as VehicleCategory)
+        ? (prefill.category as VehicleCategory)
+        : "sedan_suv"),
   );
-  const [hotelAddress, setHotelAddress] = useState("");
-  const [flightNumber, setFlightNumber] = useState("");
-  const [trackFlight, setTrackFlight] = useState(true);
-  const [luggageCount, setLuggageCount] = useState(2);
+  const [hotelAddress, setHotelAddress] = useState(d.hotelAddress ?? "");
+  const [flightNumber, setFlightNumber] = useState(d.flightNumber ?? "");
+  const [trackFlight, setTrackFlight] = useState(
+    typeof d.trackFlight === "boolean" ? d.trackFlight : true,
+  );
+  const [luggageCount, setLuggageCount] = useState(
+    typeof d.luggageCount === "number" ? d.luggageCount : 2,
+  );
 
   // City transfer fields (One-Way fixed price on preset routes; Round-Trip or Custom route → Enquiry)
-  const [cityTripType, setCityTripType] = useState<CityTripType>("one_way");
+  const [cityTripType, setCityTripType] = useState<CityTripType>(d.cityTripType || "one_way");
   const initialCityRoute =
     CITY_TRANSFER_ROUTES.find((r) => r.slug === prefill.route) ?? CITY_TRANSFER_ROUTES[0];
   const [cityRouteSlug, setCityRouteSlug] = useState(
-    initialCityRoute?.slug ?? CUSTOM_ADDRESS_OPTION,
+    d.cityRouteSlug || (initialCityRoute?.slug ?? CUSTOM_ADDRESS_OPTION),
   );
   const initialCityCategories = getRouteCategories(initialCityRoute?.slug ?? "");
   const [cityTransferCategory, setCityTransferCategory] = useState<VehicleCategory>(
-    VEHICLE_CATEGORIES.includes(prefill.category as VehicleCategory)
-      ? (prefill.category as VehicleCategory)
-      : (initialCityCategories[0] ?? "sedan_suv"),
+    d.cityTransferCategory ||
+      (VEHICLE_CATEGORIES.includes(prefill.category as VehicleCategory)
+        ? (prefill.category as VehicleCategory)
+        : (initialCityCategories[0] ?? "sedan_suv")),
   );
   const [cityPickupLocation, setCityPickupLocation] = useState(
-    initialCityRoute?.from ?? "Thamel, Kathmandu",
+    d.cityPickupLocation || (initialCityRoute?.from ?? "Thamel, Kathmandu"),
   );
   const [cityDropoffLocation, setCityDropoffLocation] = useState(
-    initialCityRoute?.to ?? "Pokhara Lakeside",
+    d.cityDropoffLocation || (initialCityRoute?.to ?? "Pokhara Lakeside"),
   );
-  const [cityReturnDate, setCityReturnDate] = useState("");
-  const [cityReturnTime, setCityReturnTime] = useState("10:00");
+  const [cityReturnDate, setCityReturnDate] = useState(d.cityReturnDate ?? "");
+  const [cityReturnTime, setCityReturnTime] = useState(d.cityReturnTime ?? "10:00");
 
   // Tour package fields (fixed-price direct payment + optional per-tour add-ons)
   const instantTours = useMemo(() => tours.filter((t) => !t.requiresQuote), [tours]);
   const [tourSlug, setTourSlug] = useState(
-    instantTours.some((t) => t.slug === prefill.tour)
-      ? prefill.tour!
-      : (instantTours[0]?.slug ?? ""),
+    d.tourSlug ||
+      (instantTours.some((t) => t.slug === prefill.tour)
+        ? prefill.tour!
+        : (instantTours[0]?.slug ?? "")),
   );
-  const [tourPickup, setTourPickup] = useState("Thamel, Kathmandu");
-  const [selectedTourAddons, setSelectedTourAddons] = useState<string[]>([]);
+  const [tourPickup, setTourPickup] = useState(d.tourPickup || "Thamel, Kathmandu");
+  const [selectedTourAddons, setSelectedTourAddons] = useState<string[]>(
+    Array.isArray(d.selectedTourAddons) ? d.selectedTourAddons : [],
+  );
 
   const activeTour = useMemo(
     () => instantTours.find((t) => t.slug === tourSlug),
@@ -506,15 +572,27 @@ export function BookingWizard({
   }
 
   // Vehicle rental fields (ENQUIRY ONLY — no direct payment)
-  const [vehicleSlug, setVehicleSlug] = useState(
-    vehicles.some((v) => v.slug === prefill.vehicle)
-      ? prefill.vehicle!
-      : (vehicles[0]?.slug ?? ""),
+  const initialRentalSlug = vehicles.some((v) => v.slug === prefill.vehicle)
+    ? prefill.vehicle!
+    : (vehicles[0]?.slug ?? "");
+  const [vehicleSlug, setVehicleSlug] = useState(initialRentalSlug);
+  const selectedRentalVehicle = useMemo(
+    () => vehicles.find((v) => v.slug === vehicleSlug),
+    [vehicles, vehicleSlug],
   );
+  const [driverOption, setDriverOption] = useState<DriverOption>(() => {
+    const initialVehicle = vehicles.find((v) => v.slug === initialRentalSlug);
+    return prefill.driverOption === "self_drive" && initialVehicle?.allowSelfDrive
+      ? "self_drive"
+      : "with_driver";
+  });
+  const effectiveDriverOption: DriverOption = selectedRentalVehicle?.allowSelfDrive
+    ? driverOption
+    : "with_driver";
   const [pickupLocation, setPickupLocation] = useState("Thamel, Kathmandu");
   const [dropoffLocation, setDropoffLocation] = useState("Thamel, Kathmandu");
-  const [startDate, setStartDate] = useState(prefill.date || defaultFutureDate(3));
-  const [startTime, setStartTime] = useState("09:00");
+  const [startDate, setStartDate] = useState(d.startDate || prefill.date || defaultFutureDate(3));
+  const [startTime, setStartTime] = useState(d.startTime || "09:00");
   const [endDate, setEndDate] = useState(defaultFutureDate(5));
   const [endTime, setEndTime] = useState("17:00");
   const [drivingArea, setDrivingArea] = useState<DrivingArea>("within_valley");
@@ -566,13 +644,17 @@ export function BookingWizard({
   }
 
   // Shared traveler fields
-  const [passengers, setPassengers] = useState(Number(prefill.passengers) || 2);
-  const [customerName, setCustomerName] = useState(currentUser?.name ?? "");
-  const [customerEmail, setCustomerEmail] = useState(currentUser?.email ?? "");
-  const [customerPhone, setCustomerPhone] = useState("+61 ");
-  const [notes, setNotes] = useState("");
+  const [passengers, setPassengers] = useState(
+    typeof d.passengers === "number" ? d.passengers : Number(prefill.passengers) || 2,
+  );
+  const [customerName, setCustomerName] = useState(d.customerName || currentUser?.name || "");
+  const [customerEmail, setCustomerEmail] = useState(d.customerEmail || currentUser?.email || "");
+  const [confirmEmail, setConfirmEmail] = useState("");
+  const [customerPhone, setCustomerPhone] = useState(d.customerPhone || "+61 ");
+  const [notes, setNotes] = useState(d.notes ?? "");
   const [website, setWebsite] = useState(""); // Honeypot
-  const [restoredNotice, setRestoredNotice] = useState(false);
+  // Shown to a customer who just signed in and came back to their saved trip.
+  const restoredNotice = Boolean(draft && currentUser);
 
   const isCustomAirport = airportSlug === CUSTOM_ADDRESS_OPTION || airports.length === 0;
   const isCustomDestination = destinationSlug === CUSTOM_ADDRESS_OPTION || areas.length === 0;
@@ -617,49 +699,6 @@ export function BookingWizard({
     return found ? found.name : "Destination area";
   }, [isCustomDestination, customDestinationName, areas, destinationSlug]);
 
-  // Restore saved fixed-price booking draft after returning from sign-in / sign-up
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
-      if (!raw) return;
-      const draft = JSON.parse(raw) as Partial<BookingDraft>;
-      if (draft.tab && isFixedPriceTab(draft.tab)) setTab(draft.tab);
-      if (draft.direction) setDirection(draft.direction);
-      if (draft.airportSlug) setAirportSlug(draft.airportSlug);
-      if (draft.customAirportName !== undefined) setCustomAirportName(draft.customAirportName);
-      if (draft.destinationSlug) setDestinationSlug(draft.destinationSlug);
-      if (draft.customDestinationName !== undefined)
-        setCustomDestinationName(draft.customDestinationName);
-      if (draft.transferCategory) setTransferCategory(draft.transferCategory);
-      if (draft.hotelAddress !== undefined) setHotelAddress(draft.hotelAddress);
-      if (draft.flightNumber !== undefined) setFlightNumber(draft.flightNumber);
-      if (typeof draft.trackFlight === "boolean") setTrackFlight(draft.trackFlight);
-      if (typeof draft.luggageCount === "number") setLuggageCount(draft.luggageCount);
-      if (draft.cityTripType) setCityTripType(draft.cityTripType);
-      if (draft.cityRouteSlug) setCityRouteSlug(draft.cityRouteSlug);
-      if (draft.cityTransferCategory) setCityTransferCategory(draft.cityTransferCategory);
-      if (draft.cityPickupLocation) setCityPickupLocation(draft.cityPickupLocation);
-      if (draft.cityDropoffLocation) setCityDropoffLocation(draft.cityDropoffLocation);
-      if (draft.cityReturnDate !== undefined) setCityReturnDate(draft.cityReturnDate);
-      if (draft.cityReturnTime !== undefined) setCityReturnTime(draft.cityReturnTime);
-      if (draft.tourSlug) setTourSlug(draft.tourSlug);
-      if (draft.tourPickup) setTourPickup(draft.tourPickup);
-      if (Array.isArray(draft.selectedTourAddons)) setSelectedTourAddons(draft.selectedTourAddons);
-      if (draft.startDate) setStartDate(draft.startDate);
-      if (draft.startTime) setStartTime(draft.startTime);
-      if (typeof draft.passengers === "number") setPassengers(draft.passengers);
-      if (draft.customerName) setCustomerName(draft.customerName);
-      if (draft.customerEmail) setCustomerEmail(draft.customerEmail);
-      if (draft.customerPhone) setCustomerPhone(draft.customerPhone);
-      if (draft.notes !== undefined) setNotes(draft.notes);
-      if (currentUser) {
-        setRestoredNotice(true);
-      }
-    } catch {
-      // Ignore malformed storage entries
-    }
-  }, [currentUser]);
-
   function saveDraftAndRedirectToAuth() {
     const draft: BookingDraft = {
       tab,
@@ -700,8 +739,12 @@ export function BookingWizard({
     router.push(`/sign-in?next=${encodeURIComponent(returnTo)}`);
   }
 
-  // Authoritative server-calculated price preview
-  const [preview, setPreview] = useState<PricePreviewActionResult | null>(null);
+  // Authoritative server-calculated price preview, remembered with the inputs it was
+  // fetched for so a stale answer is never shown for changed inputs.
+  const [fetchedPreview, setFetchedPreview] = useState<{
+    key: string;
+    result: PricePreviewActionResult;
+  } | null>(null);
 
   const todayNpt = defaultFutureDate(0);
   const maxDateNpt = defaultFutureDate(MAX_ADVANCE_DAYS);
@@ -753,62 +796,46 @@ export function BookingWizard({
     (tab === "airport_transfer" && isCustomAirportRoute) ||
     (tab === "city_transfer" && !cityHasPresetFixedRate);
 
-  useEffect(() => {
-    if (skipPricePreview) {
-      setPreview(null);
-      return;
+  const previewInput = useMemo((): PricePreviewInput | null => {
+    if (skipPricePreview || dateError) return null;
+    if (tab === "rental") {
+      return {
+        serviceType: "rental",
+        vehicleSlug,
+        startDate,
+        startTime,
+        endDate,
+        endTime,
+        drivingArea,
+        driverOption: effectiveDriverOption,
+      };
     }
-    if (dateError) {
-      setPreview({ ok: false, error: dateError });
-      return;
+    if (tab === "airport_transfer") {
+      return {
+        serviceType: "airport_transfer",
+        transferDirection: direction,
+        airportSlug,
+        destinationSlug,
+        vehicleCategory: transferCategory,
+        startDate,
+        startTime,
+      };
     }
-
-    let cancelled = false;
-    setPreview(null);
-    const run = async () => {
-      const result = await previewPriceAction(
-        tab === "rental"
-          ? {
-              serviceType: "rental",
-              vehicleSlug,
-              startDate,
-              startTime,
-              endDate,
-              endTime,
-              drivingArea,
-            }
-          : tab === "airport_transfer"
-            ? {
-                serviceType: "airport_transfer",
-                transferDirection: direction,
-                airportSlug,
-                destinationSlug,
-                vehicleCategory: transferCategory,
-                startDate,
-                startTime,
-              }
-            : tab === "city_transfer"
-              ? {
-                  serviceType: "city_transfer",
-                  routeSlug: cityRouteSlug,
-                  vehicleCategory: cityTransferCategory,
-                  startDate,
-                  startTime,
-                }
-              : {
-                  serviceType: "tour",
-                  tourSlug,
-                  startDate,
-                  startTime,
-                  selectedAddons: JSON.parse(selectedTourAddonsKey) as string[],
-                },
-      );
-      if (!cancelled) setPreview(result);
-    };
-
-    void run();
-    return () => {
-      cancelled = true;
+    if (tab === "city_transfer") {
+      return {
+        serviceType: "city_transfer",
+        routeSlug: cityRouteSlug,
+        vehicleCategory: cityTransferCategory,
+        startDate,
+        startTime,
+      };
+    }
+    return {
+      serviceType: "tour",
+      tourSlug,
+      startDate,
+      startTime,
+      selectedAddons: JSON.parse(selectedTourAddonsKey) as string[],
     };
   }, [
     skipPricePreview,
@@ -819,6 +846,7 @@ export function BookingWizard({
     endDate,
     endTime,
     drivingArea,
+    effectiveDriverOption,
     direction,
     airportSlug,
     destinationSlug,
@@ -829,6 +857,26 @@ export function BookingWizard({
     selectedTourAddonsKey,
     dateError,
   ]);
+  const previewKey = previewInput ? JSON.stringify(previewInput) : null;
+
+  useEffect(() => {
+    if (!previewInput || !previewKey) return;
+    let cancelled = false;
+    void previewPriceAction(previewInput).then((result) => {
+      if (!cancelled) setFetchedPreview({ key: previewKey, result });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewInput, previewKey]);
+
+  const preview: PricePreviewActionResult | null = skipPricePreview
+    ? null
+    : dateError
+      ? { ok: false, error: dateError }
+      : fetchedPreview && fetchedPreview.key === previewKey
+        ? fetchedPreview.result
+        : null;
 
   // Effective mode: does the current tab + selection go to Enquiry instead of Direct Pay?
   const serverRequiresEnquiry = Boolean(preview && !preview.ok && preview.requiresEnquiry);
@@ -974,6 +1022,7 @@ export function BookingWizard({
           endTime,
           passengers,
           drivingArea,
+          driverOption: effectiveDriverOption,
           transmissionPreference,
           customerName,
           customerEmail,
@@ -1088,8 +1137,11 @@ export function BookingWizard({
         return;
       }
 
-      if (!currentUser) {
-        saveDraftAndRedirectToAuth();
+      if (
+        !currentUser &&
+        customerEmail.trim().toLowerCase() !== confirmEmail.trim().toLowerCase()
+      ) {
+        setError("The two email addresses don't match. Please check them and try again.");
         return;
       }
 
@@ -1148,12 +1200,13 @@ export function BookingWizard({
 
       const res = await createCheckoutBookingAction(payload);
       if (!res.ok) {
-        if ("requiresAuth" in res && res.requiresAuth) {
-          saveDraftAndRedirectToAuth();
-          return;
-        }
         if ("requiresEnquiry" in res && res.requiresEnquiry) {
-          setPreview({ ok: false, error: res.error, requiresEnquiry: true });
+          if (previewKey) {
+            setFetchedPreview({
+              key: previewKey,
+              result: { ok: false, error: res.error, requiresEnquiry: true },
+            });
+          }
           setError(null);
           return;
         }
@@ -1328,7 +1381,9 @@ export function BookingWizard({
               ? "Submit Custom Trip Enquiry"
               : currentUser
                 ? "Proceed to Payment (Stripe Checkout)"
-                : "Sign In or Create Account to Pay";
+                : "Pay as guest";
+
+  const showGuestOrAccountChoice = isDirectPayMode && !currentUser;
 
   const isPreviewLoading =
     !skipPricePreview && !dateError && preview === null && (isDirectPayMode || tab === "rental");
@@ -1340,7 +1395,6 @@ export function BookingWizard({
           value={tab}
           onValueChange={(v) => {
             setError(null);
-            setPreview(null);
             setTab(v as WizardTab);
           }}
         >
@@ -1361,7 +1415,6 @@ export function BookingWizard({
                   aria-selected={active}
                   onClick={() => {
                     setError(null);
-                    setPreview(null);
                     setTab(opt.value);
                   }}
                   className={cn(
@@ -1908,7 +1961,9 @@ export function BookingWizard({
                         Vehicle rental enquiry
                       </h2>
                       <p className="text-xs text-muted-foreground">
-                        Always includes a licensed driver. Confirmed by dispatch before any payment.
+                        {selectedRentalVehicle?.allowSelfDrive
+                          ? "Available with a licensed driver or self-drive. Confirmed by dispatch before any payment."
+                          : "Includes a licensed local driver. Confirmed by dispatch before any payment."}
                       </p>
                     </div>
                   </div>
@@ -1918,6 +1973,33 @@ export function BookingWizard({
                     value={vehicleSlug}
                     onChange={setVehicleSlug}
                   />
+
+                  <div className="sm:col-span-2">
+                    {selectedRentalVehicle?.allowSelfDrive ? (
+                      <SegmentedControl<DriverOption>
+                        label="Driving option"
+                        value={effectiveDriverOption}
+                        onChange={setDriverOption}
+                        options={[
+                          {
+                            value: "with_driver",
+                            label: "With driver",
+                            hint: "Licensed local driver included",
+                          },
+                          {
+                            value: "self_drive",
+                            label: "Self-drive",
+                            hint: "Drive yourself",
+                          },
+                        ]}
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-border/70 bg-secondary/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                        <strong className="font-medium text-foreground">Driving option:</strong>{" "}
+                        Licensed local driver included (self-drive is not available for this vehicle).
+                      </div>
+                    )}
+                  </div>
 
                   <LocationSelect
                     id="rental-pickup"
@@ -2500,6 +2582,35 @@ export function BookingWizard({
                   />
                 </div>
 
+                {showGuestOrAccountChoice ? (
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="cust-email-confirm"
+                      className="text-[13px] font-medium text-foreground/90"
+                    >
+                      Confirm email address
+                    </Label>
+                    <Input
+                      id="cust-email-confirm"
+                      type="email"
+                      required
+                      autoComplete="off"
+                      placeholder="Type your email again"
+                      value={confirmEmail}
+                      onChange={(e) => setConfirmEmail(e.target.value)}
+                      aria-invalid={
+                        confirmEmail.length > 0 &&
+                        confirmEmail.trim().toLowerCase() !== customerEmail.trim().toLowerCase()
+                      }
+                      className="h-11 rounded-xl"
+                    />
+                    {confirmEmail.length > 0 &&
+                    confirmEmail.trim().toLowerCase() !== customerEmail.trim().toLowerCase() ? (
+                      <p className="text-xs text-destructive">The email addresses don&apos;t match.</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="cust-phone"
@@ -2555,6 +2666,85 @@ export function BookingWizard({
               </div>
             ) : null}
 
+            {showGuestOrAccountChoice ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Lock className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h3 className="text-[15px] font-semibold text-foreground">Continue as guest</h3>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Pay now, no account needed. We&apos;ll email your booking link to{" "}
+                    <strong className="break-all font-medium text-foreground">
+                      {customerEmail.trim() || "the email above"}
+                    </strong>
+                    .
+                  </p>
+                  <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
+                    <li className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      Quickest way to book
+                    </li>
+                    <li className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      View or cancel from the emailed link
+                    </li>
+                  </ul>
+                  <div className="mt-auto pt-5">
+                    <Button
+                      type="submit"
+                      size="lg"
+                      className="h-12 w-full rounded-xl text-[15px] font-semibold shadow-sm"
+                      disabled={isPending || Boolean(dateError) || isPreviewLoading}
+                    >
+                      <Lock className="h-4 w-4" aria-hidden="true" />
+                      {submitButtonLabel}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <UserRound className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h3 className="text-[15px] font-semibold text-foreground">
+                      Sign in or create account
+                    </h3>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Your trip details are saved and you&apos;ll come straight back here.
+                  </p>
+                  <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
+                    <li className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      All your bookings in one place
+                    </li>
+                    <li className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      Faster checkout next time
+                    </li>
+                    <li className="flex gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      Manage or cancel without searching your email
+                    </li>
+                  </ul>
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    New accounts confirm their email first.
+                  </p>
+                  <div className="mt-auto pt-5">
+                    <Button
+                      type="button"
+                      size="lg"
+                      onClick={saveDraftAndRedirectToAuth}
+                      className="h-12 w-full rounded-xl text-[15px] font-semibold shadow-sm"
+                      disabled={isPending}
+                    >
+                      <UserRound className="h-4 w-4" aria-hidden="true" />
+                      Sign in or create account
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <Button
               type="submit"
               size="lg"
@@ -2570,13 +2760,9 @@ export function BookingWizard({
               )}
               {submitButtonLabel}
             </Button>
+            )}
 
-            {!currentUser && isDirectPayMode ? (
-              <p className="text-center text-xs text-muted-foreground">
-                An account is required for direct checkout. Your trip details will be saved and
-                you&apos;ll return right here after signing in.
-              </p>
-            ) : !isDirectPayMode ? (
+            {!isDirectPayMode ? (
               <p className="text-center text-xs text-muted-foreground">
                 Free enquiry — no card required. Our team will review your route and follow up
                 directly.
@@ -2656,8 +2842,9 @@ export function BookingWizard({
               <div className="space-y-3 text-sm">
                 {tab === "rental" ? (
                   <p className="rounded-xl bg-secondary/70 px-3 py-2 text-xs text-muted-foreground">
-                    Indicative estimate only — not charged today. Our team confirms vehicle &amp;
-                    driver availability and follows up with your final quote.
+                    {effectiveDriverOption === "self_drive"
+                      ? "Indicative estimate only — not charged today. Our team confirms self-drive eligibility & vehicle availability and follows up with your final quote."
+                      : "Indicative estimate only — not charged today. Our team confirms vehicle & driver availability and follows up with your final quote."}
                   </p>
                 ) : null}
 
@@ -2919,6 +3106,11 @@ function VehiclePicker({
             <Briefcase className="h-3 w-3" aria-hidden="true" />
             {v.bags} bags
           </span>
+          {v.allowSelfDrive ? (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+              Self-drive
+            </span>
+          ) : null}
         </>
       ),
       price: formatAud(v.dailyPriceCents),
@@ -2929,7 +3121,7 @@ function VehiclePicker({
   return (
     <PhotoSelect
       id="rental-vehicle"
-      label="Vehicle (always with driver)"
+      label="Vehicle"
       options={options}
       value={value}
       onChange={onChange}

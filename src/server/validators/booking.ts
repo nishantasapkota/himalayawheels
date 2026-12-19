@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CUSTOM_ADDRESS_OPTION,
+  DRIVER_OPTIONS,
   DRIVING_AREAS,
   getCityTransferRoute,
   TRANSFER_DIRECTIONS,
@@ -143,6 +144,7 @@ export const rentalBookingInputSchema = z
     passengers: z.coerce.number().int().min(1).max(60),
     transmissionPreference: z.enum(TRANSMISSION_PREFERENCES).default("any"),
     drivingArea: z.enum(DRIVING_AREAS).default("within_valley"),
+    driverOption: z.enum(DRIVER_OPTIONS).default("with_driver"),
     ...contactFields,
   })
   .superRefine(validateRentalRange);
@@ -261,6 +263,7 @@ export const pricePreviewInputSchema = z.discriminatedUnion("serviceType", [
       endDate: isoDateField,
       endTime: timeField.default("17:00"),
       drivingArea: z.enum(DRIVING_AREAS).default("within_valley"),
+      driverOption: z.enum(DRIVER_OPTIONS).default("with_driver"),
     })
     .superRefine(validateRentalRange),
   z

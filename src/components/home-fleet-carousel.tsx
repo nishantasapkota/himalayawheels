@@ -1,6 +1,13 @@
 "use client";
 
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { gsap, ScrollTrigger, useGSAP } from "@/lib/gsap";
 import type { FleetCarouselItem } from "@/lib/fleet-carousel";
 import { EASE, MEDIA, SCROLL_TRIGGER } from "@/lib/motion";
@@ -8,6 +15,14 @@ import { EASE, MEDIA, SCROLL_TRIGGER } from "@/lib/motion";
 const AUTOPLAY_MS = 6500;
 
 export type { FleetCarouselItem };
+
+function subscribeReducedMotion(onChange: () => void) {
+  const mq = window.matchMedia(MEDIA.reduced);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+const readReducedMotion = () => window.matchMedia(MEDIA.reduced).matches;
 
 export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -22,15 +37,11 @@ export function HomeFleetCarousel({ items }: { items: FleetCarouselItem[] }) {
   const [inView, setInView] = useState(false);
   const [hoverPaused, setHoverPaused] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
-
-  useEffect(() => {
-    const mq = window.matchMedia(MEDIA.reduced);
-    setReducedMotion(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+  const reducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    readReducedMotion,
+    () => false,
+  );
 
   // Track visibility so auto-slide only runs when on-screen
   useEffect(() => {

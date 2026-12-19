@@ -15,6 +15,13 @@ const eslintConfig = defineConfig([
     // Local agent skills (not project source)
     ".agents/**",
     ".claude/**",
+    // Design-skill scratch output, including a saved Chrome profile (not project source)
+    ".taste-skill/**",
+    // Third-party design-kit scripts served as static files, not bundled app code
+    "public/assets/**",
+    // Playwright output
+    "test-results/**",
+    "playwright-report/**",
   ]),
 ]);
 

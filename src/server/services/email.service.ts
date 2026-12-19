@@ -1,8 +1,17 @@
 import "server-only";
 import { env } from "@/config/env";
-import { formatAud, formatNepalDateTime } from "@/lib/formatters";
+import { formatAud } from "@/lib/formatters";
+import type { PricingSnapshot } from "@/server/db/schema/booking";
 import { getEmailProvider } from "@/server/integrations/email";
-import { escapeHtml } from "@/server/integrations/email/escape";
+import { escapeHtml, singleLine } from "@/server/integrations/email/escape";
+import {
+  DEFAULT_BUSINESS_CONTACT,
+  renderAdminBookingNotificationEmail,
+  renderBookingInvoiceEmail,
+  renderQuotationInvoiceEmail,
+  type BusinessContactDetails,
+} from "@/server/integrations/email/invoice-template";
+import { getSiteSettings } from "@/server/services/cms.service";
 
 export type BookingConfirmationEmailData = {
   reference: string;
@@ -17,74 +26,164 @@ export type BookingConfirmationEmailData = {
   totalCents: number;
   amountPaidCents: number;
   secureBookingUrl: string;
+  /** When false, the email suggests creating an account with this address. */
+  customerHasAccount: boolean;
+  passengers?: number;
+  paymentMode?: "full" | "deposit";
+  confirmedAt?: Date;
+  vehicleName?: string | null;
+  tourTitle?: string | null;
+  notes?: string | null;
+  pricingSnapshot?: PricingSnapshot;
 };
+
+export type InquiryQuotationEmailData = {
+  inquiryId: string;
+  customerName: string;
+  customerEmail: string;
+  summaryLabel: string;
+  items?: ReadonlyArray<{ name: string; priceCents: number }>;
+  amountCents: number;
+  pickupLocation: string;
+  dropoffLocation: string;
+  startDate: string;
+  endDate: string;
+  passengers: number;
+  notes?: string;
+  quotedAt: string;
+  validDays: number;
+  quotationUrl: string;
+};
+
+function buildSignUpUrl(): string {
+  return `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/sign-up?next=${encodeURIComponent("/account/bookings")}`;
+}
+
+async function getBusinessContactDetails(): Promise<BusinessContactDetails> {
+  try {
+    const settings = await getSiteSettings();
+    return {
+      contactEmail: settings.contactEmail,
+      contactPhone: settings.contactPhone,
+      businessAddress: settings.businessAddress,
+    };
+  } catch {
+    return DEFAULT_BUSINESS_CONTACT;
+  }
+}
+
+function accountNudge(customerHasAccount: boolean): { text: string[]; html: string } {
+  if (customerHasAccount) return { text: [], html: "" };
+  const signUpUrl = buildSignUpUrl();
+  return {
+    text: [
+      "",
+      "Create an account with this email to see all your bookings in one place:",
+      signUpUrl,
+    ],
+    html: `<p style="margin:16px 0 0 0;font-size:13px;line-height:1.55;color:#475569;">Create an account with this email to see all your bookings in one place. <a href="${escapeHtml(signUpUrl)}" style="color:#3d8fce;font-weight:600;">Create an account</a></p>`,
+  };
+}
+
+export async function sendBookingLinkEmail(data: {
+  to: string;
+  customerName: string;
+  reference: string;
+  secureBookingUrl: string;
+  customerHasAccount: boolean;
+}): Promise<void> {
+  const nudge = accountNudge(data.customerHasAccount);
+  const text = [
+    `Hi ${data.customerName},`,
+    "",
+    `Here is the secure link to view or manage your Himalaya Wheels booking ${data.reference}:`,
+    data.secureBookingUrl,
+    "",
+    "Anyone with this link can view and cancel the booking, so please don't share it.",
+    ...nudge.text,
+  ].join("\n");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<body style="margin:0;padding:24px 16px;background-color:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <tr>
+      <td style="background-color:#1f2b4d;padding:18px 24px;border-bottom:4px solid #3d8fce;">
+        <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#7cc4fa;">HIMALAYA WHEELS</p>
+        <h1 style="margin:4px 0 0 0;font-size:18px;font-weight:700;color:#ffffff;">Your Booking Access Link</h1>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;">
+        <p style="margin:0 0 12px 0;font-size:15px;">Hi <strong>${escapeHtml(data.customerName)}</strong>,</p>
+        <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#475569;">Here is the secure link to view or manage your Himalaya Wheels booking <strong style="color:#1f2b4d;">${escapeHtml(data.reference)}</strong>.</p>
+        <p style="margin:0 0 18px 0;">
+          <a href="${escapeHtml(data.secureBookingUrl)}" style="display:inline-block;padding:12px 22px;background-color:#3d8fce;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;border-radius:8px;">View Your Booking</a>
+        </p>
+        <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">Anyone with this link can view and cancel the booking, so please don't share it.</p>
+        ${nudge.html}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  await getEmailProvider().send({
+    to: data.to,
+    subject: singleLine(`Your booking link: ${data.reference} — Himalaya Wheels`),
+    text,
+    html,
+  });
+}
 
 export async function sendBookingConfirmationEmails(
   data: BookingConfirmationEmailData,
 ): Promise<void> {
   const provider = getEmailProvider();
-  const startLabel = formatNepalDateTime(data.startAt);
-  const totalLabel = formatAud(data.totalCents);
+  const business = await getBusinessContactDetails();
   const paidLabel = formatAud(data.amountPaidCents);
-  const balanceCents = Math.max(0, data.totalCents - data.amountPaidCents);
 
-  const customerText = [
-    `Hi ${data.customerName},`,
-    "",
-    `Your Himalaya Wheels booking (${data.reference}) is confirmed!`,
-    "",
-    `Service: ${data.serviceType.replace("_", " ")}`,
-    `Pick-up: ${data.pickupLocation}`,
-    `Drop-off: ${data.dropoffLocation}`,
-    `Schedule: ${startLabel}`,
-    `Total: ${totalLabel}`,
-    `Paid now: ${paidLabel}`,
-    ...(balanceCents > 0 ? [`Remaining balance: ${formatAud(balanceCents)}`] : []),
-    "",
-    `View your booking receipt or manage your trip:`,
-    data.secureBookingUrl,
-    "",
-    "Thank you for travelling with Himalaya Wheels.",
-  ].join("\n");
+  const customerEmail = renderBookingInvoiceEmail({
+    ...data,
+    signUpUrl: buildSignUpUrl(),
+    business,
+  });
 
-  const customerHtml = `
-    <p>Hi ${escapeHtml(data.customerName)},</p>
-    <p>Your Himalaya Wheels booking <strong>${escapeHtml(data.reference)}</strong> is confirmed.</p>
-    <ul>
-      <li><strong>Service:</strong> ${escapeHtml(data.serviceType.replace("_", " "))}</li>
-      <li><strong>Pick-up:</strong> ${escapeHtml(data.pickupLocation)}</li>
-      <li><strong>Drop-off:</strong> ${escapeHtml(data.dropoffLocation)}</li>
-      <li><strong>Schedule:</strong> ${escapeHtml(startLabel)}</li>
-      <li><strong>Total:</strong> ${escapeHtml(totalLabel)}</li>
-      <li><strong>Paid:</strong> ${escapeHtml(paidLabel)}</li>
-      ${balanceCents > 0 ? `<li><strong>Remaining balance:</strong> ${escapeHtml(formatAud(balanceCents))}</li>` : ""}
-    </ul>
-    <p><a href="${escapeHtml(data.secureBookingUrl)}">View your booking and receipt</a></p>
-  `;
-
-  const adminText = [
-    `New confirmed booking: ${data.reference}`,
-    `Customer: ${data.customerName} (${data.customerEmail}, ${data.customerPhone})`,
-    `Service: ${data.serviceType}`,
-    `Route: ${data.pickupLocation} -> ${data.dropoffLocation}`,
-    `Start: ${startLabel}`,
-    `Paid: ${paidLabel} / Total: ${totalLabel}`,
-  ].join("\n");
+  const adminEmail = renderAdminBookingNotificationEmail(data);
 
   await Promise.all([
     provider.send({
       to: data.customerEmail,
-      subject: `Booking Confirmed: ${data.reference} — Himalaya Wheels`,
-      text: customerText,
-      html: customerHtml,
+      subject: singleLine(`Booking Confirmed: ${data.reference} — Himalaya Wheels`),
+      text: customerEmail.text,
+      html: customerEmail.html,
     }),
     provider.send({
       to: env.ADMIN_NOTIFICATION_EMAIL,
-      subject: `[Admin] Confirmed Booking ${data.reference} (${paidLabel})`,
-      text: adminText,
-      html: `<pre>${escapeHtml(adminText)}</pre>`,
+      subject: singleLine(`[Admin] Confirmed Booking ${data.reference} (${paidLabel})`),
+      text: adminEmail.text,
+      html: adminEmail.html,
     }),
   ]);
+}
+
+export async function sendInquiryQuotationEmail(
+  data: InquiryQuotationEmailData,
+): Promise<void> {
+  const provider = getEmailProvider();
+  const business = await getBusinessContactDetails();
+  const quotationEmail = renderQuotationInvoiceEmail({
+    ...data,
+    business,
+  });
+
+  await provider.send({
+    to: data.customerEmail,
+    subject: singleLine(`Your Himalaya Wheels Quotation — ${formatAud(data.amountCents)}`),
+    text: quotationEmail.text,
+    html: quotationEmail.html,
+  });
 }
 
 export async function sendCustomQuoteNotifications(data: {
@@ -129,13 +228,19 @@ export async function sendVehicleRentalInquiryNotifications(data: {
   endTime: string;
   passengers: number;
   drivingArea: string;
+  driverOption?: "with_driver" | "self_drive";
   transmissionPreference: string;
   notes?: string;
 }): Promise<void> {
   const provider = getEmailProvider();
+  const driverLabel =
+    data.driverOption === "self_drive"
+      ? "Self-drive (drive yourself)"
+      : "With licensed local driver";
 
   const summary = [
     `Vehicle: ${data.vehicleName}`,
+    `Driver option: ${driverLabel}`,
     `Dates: ${data.startDate} ${data.startTime} → ${data.endDate} ${data.endTime} (Nepal Time)`,
     `Pick-up: ${data.pickupLocation}`,
     `Drop-off: ${data.dropoffLocation}`,

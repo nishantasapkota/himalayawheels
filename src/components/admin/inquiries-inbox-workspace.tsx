@@ -20,12 +20,18 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import {
   sendInquiryQuotationAction,
   updateInquiryNotesAction,
   updateInquiryStatusAction,
 } from "@/app/admin/actions";
+import {
+  createInitialQuotationItemRows,
+  parseQuotationItemRows,
+  QuotationItemsField,
+  type QuotationItemDraftRow,
+} from "@/components/admin/quotation-items-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -52,6 +58,8 @@ export type AdminInquiryItem = {
   status: InquiryStatus;
   adminNotes: string | null;
   createdAt: string;
+  /** Secure link the customer uses to view and pay the quotation without an account. */
+  guestQuoteUrl: string;
 };
 
 const INQUIRY_TYPE_BADGE_STYLES: Record<InquiryType, string> = {
@@ -122,7 +130,6 @@ function deriveQuoteDefaults(item: AdminInquiryItem) {
 
   if (q) {
     return {
-      amountAud: String(q.amountCents / 100),
       pickupLocation: q.pickupLocation,
       dropoffLocation: q.dropoffLocation,
       startDate: q.startDate,
@@ -135,7 +142,6 @@ function deriveQuoteDefaults(item: AdminInquiryItem) {
 
   if (meta?.kind === "vehicle_rental") {
     return {
-      amountAud: "",
       pickupLocation: meta.pickupLocation,
       dropoffLocation: meta.dropoffLocation,
       startDate: meta.startDate,
@@ -148,7 +154,6 @@ function deriveQuoteDefaults(item: AdminInquiryItem) {
   if (meta?.kind === "flight_inquiry") {
     const pax = Math.max(1, meta.adults + meta.children + meta.infants);
     return {
-      amountAud: "",
       pickupLocation: meta.from,
       dropoffLocation: meta.to,
       startDate: meta.departureDate,
@@ -160,7 +165,6 @@ function deriveQuoteDefaults(item: AdminInquiryItem) {
   }
   if (meta?.kind === "custom_trip") {
     return {
-      amountAud: "",
       pickupLocation: meta.startLocation,
       dropoffLocation: meta.dropoffLocation ?? meta.startLocation,
       startDate: meta.startDate,
@@ -171,7 +175,6 @@ function deriveQuoteDefaults(item: AdminInquiryItem) {
     };
   }
   return {
-    amountAud: "",
     pickupLocation: "Kathmandu",
     dropoffLocation: "Kathmandu",
     startDate: "",
@@ -218,6 +221,9 @@ function StructuredDetailsPanel({ meta }: { meta: InquiryDetails | null }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+          <span className="rounded bg-white/80 px-2 py-0.5 font-medium text-foreground/80">
+            {meta.driverOption === "self_drive" ? "Self-drive" : "With driver"}
+          </span>
           <span className="rounded bg-white/80 px-2 py-0.5 font-medium text-foreground/80">
             {meta.drivingArea === "outside_valley" ? "Outside Kathmandu Valley" : "Within Valley"}
           </span>
@@ -324,21 +330,22 @@ function StructuredDetailsPanel({ meta }: { meta: InquiryDetails | null }) {
 
 function InquiryDetailInspector({
   item,
-  appUrl,
   onUpdated,
   onCloseMobile,
 }: {
   item: AdminInquiryItem;
-  appUrl: string;
   onUpdated: (next: AdminInquiryItem) => void;
   onCloseMobile?: () => void;
 }) {
   const [isPending, startTransition] = useTransition();
+  const formId = useId();
   const defaults = deriveQuoteDefaults(item);
 
   const [notesDraft, setNotesDraft] = useState(item.adminNotes ?? "");
   const [editingQuote, setEditingQuote] = useState(!item.quotation);
-  const [amountAud, setAmountAud] = useState(defaults.amountAud);
+  const [itemRows, setItemRows] = useState<QuotationItemDraftRow[]>(() =>
+    createInitialQuotationItemRows(item.quotation),
+  );
   const [pickupLocation, setPickupLocation] = useState(defaults.pickupLocation);
   const [dropoffLocation, setDropoffLocation] = useState(defaults.dropoffLocation);
   const [startDate, setStartDate] = useState(defaults.startDate);
@@ -350,7 +357,7 @@ function InquiryDetailInspector({
   const [feedback, setFeedback] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const typeLabel = INQUIRY_TYPE_LABELS[item.type] ?? item.type.replaceAll("_", " ");
-  const quotationUrl = `${appUrl.replace(/\/$/, "")}/account/inquiries/${item.id}`;
+  const quotationUrl = item.guestQuoteUrl;
   const whatsappDigits = item.phone ? sanitizePhoneForWhatsApp(item.phone) : null;
   const emailSubject = encodeURIComponent(`Re: Your ${typeLabel} Enquiry — Himalayan Wheels`);
   const whatsappText = encodeURIComponent(
@@ -389,15 +396,35 @@ function InquiryDetailInspector({
     });
   }
 
+  function handleToggleEditQuote() {
+    setFeedback(null);
+    if (!editingQuote) {
+      const latest = deriveQuoteDefaults(item);
+      setItemRows(createInitialQuotationItemRows(item.quotation));
+      setPickupLocation(latest.pickupLocation);
+      setDropoffLocation(latest.dropoffLocation);
+      setStartDate(latest.startDate);
+      setEndDate(latest.endDate);
+      setPassengers(latest.passengers);
+      setSummaryLabel(latest.summaryLabel);
+      setQuoteNotes(latest.notes);
+    }
+    setEditingQuote((prev) => !prev);
+  }
+
   function handleSendQuotation(e: React.FormEvent) {
     e.preventDefault();
-    const amountCents = Math.round(Number(amountAud) * 100);
-    if (!Number.isFinite(amountCents) || amountCents < 100) {
-      setFeedback({ kind: "error", text: "Enter a valid AUD amount (at least $1)." });
+    const parsedItems = parseQuotationItemRows(itemRows);
+    if (!parsedItems.ok) {
+      setFeedback({ kind: "error", text: parsedItems.error });
       return;
     }
     if (!startDate || !endDate) {
       setFeedback({ kind: "error", text: "Provide both start and end dates." });
+      return;
+    }
+    if (endDate < startDate) {
+      setFeedback({ kind: "error", text: "End date must be on or after start date." });
       return;
     }
     const pax = Number.parseInt(passengers, 10);
@@ -410,7 +437,7 @@ function InquiryDetailInspector({
     startTransition(async () => {
       const res = await sendInquiryQuotationAction({
         inquiryId: item.id,
-        amountCents,
+        items: parsedItems.items,
         pickupLocation: pickupLocation.trim() || "Kathmandu",
         dropoffLocation: dropoffLocation.trim() || "Kathmandu",
         startDate,
@@ -423,20 +450,8 @@ function InquiryDetailInspector({
         setFeedback({ kind: "error", text: res.error });
         return;
       }
-      const nextQuote: InquiryQuotation = {
-        amountCents,
-        currency: "AUD",
-        summaryLabel: summaryLabel.trim() || `Agreed ${typeLabel} Quote`,
-        pickupLocation: pickupLocation.trim() || "Kathmandu",
-        dropoffLocation: dropoffLocation.trim() || "Kathmandu",
-        startDate,
-        endDate,
-        passengers: pax,
-        notes: quoteNotes.trim() || undefined,
-        quotedAt: new Date().toISOString(),
-        quotedByUserId: "admin",
-      };
-      onUpdated({ ...item, status: "quoted", quotation: nextQuote });
+      onUpdated({ ...item, status: "quoted", quotation: res.data.quotation });
+      setItemRows(createInitialQuotationItemRows(res.data.quotation));
       setEditingQuote(false);
       setFeedback({ kind: "ok", text: "Quotation saved and emailed to customer." });
     });
@@ -580,7 +595,7 @@ function InquiryDetailInspector({
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => setEditingQuote((prev) => !prev)}
+                onClick={handleToggleEditQuote}
                 className="h-7 px-2 text-xs"
               >
                 {editingQuote ? "Cancel edit" : "Edit quotation"}
@@ -608,6 +623,42 @@ function InquiryDetailInspector({
                 </span>{" "}
                 · {item.quotation.passengers} pax
               </p>
+              {item.quotation.items && item.quotation.items.length > 0 ? (
+                <div className="overflow-hidden rounded-lg border border-emerald-200/80 bg-white/90">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-emerald-100 bg-emerald-50/70 text-[11px] font-semibold uppercase tracking-wider text-emerald-900/80">
+                        <th scope="col" className="px-3 py-1.5">
+                          Item / Description
+                        </th>
+                        <th scope="col" className="px-3 py-1.5 text-right">
+                          Amount (AUD)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-100/80">
+                      {item.quotation.items.map((line, index) => (
+                        <tr key={`${line.name}-${index}`}>
+                          <td className="break-words px-3 py-2 text-foreground">{line.name}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-medium text-foreground tabular-nums">
+                            {formatAud(line.priceCents)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t border-emerald-200/80 bg-emerald-50/50 font-semibold text-emerald-950">
+                        <th scope="row" className="px-3 py-2 text-left text-xs font-semibold">
+                          Total (AUD)
+                        </th>
+                        <td className="whitespace-nowrap px-3 py-2 text-right text-sm font-bold tabular-nums">
+                          {formatAud(item.quotation.amountCents)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              ) : null}
               {item.quotation.notes ? (
                 <p className="whitespace-pre-line rounded-lg bg-white/80 p-2.5 text-xs text-foreground/85">
                   {item.quotation.notes}
@@ -637,27 +688,102 @@ function InquiryDetailInspector({
             </div>
           ) : (
             <form onSubmit={handleSendQuotation} className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+              <QuotationItemsField
+                rows={itemRows}
+                onChange={setItemRows}
+                disabled={isPending}
+              />
+
               <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
-                    Total Price (AUD $)
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor={`${formId}-summary`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
+                    Quotation title
                   </label>
                   <Input
-                    type="number"
-                    min="1"
-                    step="0.01"
+                    id={`${formId}-summary`}
+                    type="text"
                     required
-                    value={amountAud}
-                    onChange={(e) => setAmountAud(e.target.value)}
-                    placeholder="450"
+                    value={summaryLabel}
+                    onChange={(e) => setSummaryLabel(e.target.value)}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={`${formId}-start`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
+                    Start date
+                  </label>
+                  <Input
+                    id={`${formId}-start`}
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
                     className="h-9 text-sm tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
+                  <label
+                    htmlFor={`${formId}-end`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
+                    End date
+                  </label>
+                  <Input
+                    id={`${formId}-end`}
+                    type="date"
+                    required
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="h-9 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={`${formId}-pickup`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
+                    Pick-up location
+                  </label>
+                  <Input
+                    id={`${formId}-pickup`}
+                    type="text"
+                    required
+                    value={pickupLocation}
+                    onChange={(e) => setPickupLocation(e.target.value)}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={`${formId}-dropoff`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
+                    Drop-off location
+                  </label>
+                  <Input
+                    id={`${formId}-dropoff`}
+                    type="text"
+                    required
+                    value={dropoffLocation}
+                    onChange={(e) => setDropoffLocation(e.target.value)}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor={`${formId}-passengers`}
+                    className="mb-1 block text-xs font-medium text-foreground/80"
+                  >
                     Passengers
                   </label>
                   <Input
+                    id={`${formId}-passengers`}
                     type="number"
                     min="1"
                     max="60"
@@ -667,72 +793,16 @@ function InquiryDetailInspector({
                     className="h-9 text-sm tabular-nums"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
-                    Start date
-                  </label>
-                  <Input
-                    type="date"
-                    required
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="h-9 text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
-                    End date
-                  </label>
-                  <Input
-                    type="date"
-                    required
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="h-9 text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
-                    Pick-up location
-                  </label>
-                  <Input
-                    type="text"
-                    required
-                    value={pickupLocation}
-                    onChange={(e) => setPickupLocation(e.target.value)}
-                    className="h-9 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-foreground/80">
-                    Drop-off location
-                  </label>
-                  <Input
-                    type="text"
-                    required
-                    value={dropoffLocation}
-                    onChange={(e) => setDropoffLocation(e.target.value)}
-                    className="h-9 text-sm"
-                  />
-                </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-foreground/80">
-                  Quotation title
-                </label>
-                <Input
-                  type="text"
-                  required
-                  value={summaryLabel}
-                  onChange={(e) => setSummaryLabel(e.target.value)}
-                  className="h-9 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-foreground/80">
+                <label
+                  htmlFor={`${formId}-notes`}
+                  className="mb-1 block text-xs font-medium text-foreground/80"
+                >
                   Inclusions &amp; customer notes (shown on quotation)
                 </label>
                 <textarea
+                  id={`${formId}-notes`}
                   rows={2}
                   value={quoteNotes}
                   onChange={(e) => setQuoteNotes(e.target.value)}
@@ -796,7 +866,6 @@ export function InquiriesInboxWorkspace({
   totalPages,
   prevPageHref,
   nextPageHref,
-  appUrl,
 }: {
   initialItems: AdminInquiryItem[];
   totalCount: number;
@@ -805,18 +874,20 @@ export function InquiriesInboxWorkspace({
   totalPages: number;
   prevPageHref: string | null;
   nextPageHref: string | null;
-  appUrl: string;
 }) {
   const [items, setItems] = useState<AdminInquiryItem[]>(initialItems);
   const [selectedId, setSelectedId] = useState<string | null>(initialItems[0]?.id ?? null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Sync when server pagination/filter changes initialItems
-  useEffect(() => {
+  // Reset when server pagination/filters send new items. Adjusting state during render
+  // (instead of in an effect) avoids rendering the stale list first.
+  const [syncedInitialItems, setSyncedInitialItems] = useState(initialItems);
+  if (syncedInitialItems !== initialItems) {
+    setSyncedInitialItems(initialItems);
     setItems(initialItems);
     setSelectedId(initialItems[0]?.id ?? null);
     setMobileOpen(false);
-  }, [initialItems]);
+  }
 
   // Close mobile drawer on Escape
   useEffect(() => {
@@ -997,7 +1068,6 @@ export function InquiriesInboxWorkspace({
           <InquiryDetailInspector
             key={selectedItem.id}
             item={selectedItem}
-            appUrl={appUrl}
             onUpdated={handleItemUpdated}
           />
         ) : null}
@@ -1015,7 +1085,6 @@ export function InquiriesInboxWorkspace({
             <InquiryDetailInspector
               key={selectedItem.id}
               item={selectedItem}
-              appUrl={appUrl}
               onUpdated={handleItemUpdated}
               onCloseMobile={() => setMobileOpen(false)}
             />

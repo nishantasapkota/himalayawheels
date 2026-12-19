@@ -35,6 +35,7 @@ export type AdminVehicleItem = {
   dailyPriceCents: number;
   imageUrl: string | null;
   features: string[];
+  allowSelfDrive: boolean;
   isActive: boolean;
   sortOrder: number;
 };
@@ -79,6 +80,14 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
             <Badge variant={vehicle.isActive ? "default" : "secondary"}>
               {vehicle.isActive ? "Active" : "Hidden"}
             </Badge>
+            {vehicle.allowSelfDrive ? (
+              <Badge
+                variant="outline"
+                className="border-emerald-200 bg-emerald-50 text-emerald-800"
+              >
+                Self-drive available
+              </Badge>
+            ) : null}
             <span className="ml-auto font-semibold text-foreground tabular-nums">
               {formatAud(vehicle.dailyPriceCents)} / day
             </span>
@@ -106,6 +115,14 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
             <div>
               <dt className="text-muted-foreground">Fuel</dt>
               <dd className="mt-0.5 font-medium capitalize text-foreground">{vehicle.fuelType}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">Driving option</dt>
+              <dd className="mt-0.5 font-medium text-foreground">
+                {vehicle.allowSelfDrive
+                  ? "With driver or self-drive"
+                  : "Licensed local driver included"}
+              </dd>
             </div>
           </dl>
 
@@ -296,6 +313,15 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
                 className="h-4 w-4 accent-primary"
               />
               Active in public catalog
+            </label>
+            <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input
+                type="checkbox"
+                name="allowSelfDrive"
+                defaultChecked={vehicle.allowSelfDrive}
+                className="h-4 w-4 accent-primary"
+              />
+              Allow self-drive (customers can choose to drive themselves)
             </label>
           </div>
         </AdminActionForm>

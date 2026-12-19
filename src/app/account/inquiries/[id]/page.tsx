@@ -199,6 +199,43 @@ export default async function AccountInquiryDetailPage({ params }: Props) {
               ) : null}
             </dl>
 
+            {quote.items && quote.items.length > 0 ? (
+              <div className="mt-5 overflow-hidden rounded-xl border border-border/80 bg-card">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border/80 bg-secondary/40 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                      <th scope="col" className="px-4 py-2.5">
+                        Item / Description
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-right">
+                        Amount (AUD)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60 bg-card">
+                    {quote.items.map((line, index) => (
+                      <tr key={`${line.name}-${index}`}>
+                        <td className="break-words px-4 py-3 text-foreground">{line.name}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-[#1f2b4d] tabular-nums">
+                          {formatAud(line.priceCents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-border bg-secondary/30 font-semibold text-[#1f2b4d]">
+                      <th scope="row" className="px-4 py-3 text-left text-sm font-semibold">
+                        Total (AUD)
+                      </th>
+                      <td className="whitespace-nowrap px-4 py-3 text-right text-base font-bold tabular-nums">
+                        {formatAud(quote.amountCents)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ) : null}
+
             <div className="mt-6 border-t border-border/80 pt-5">
               {confirmedBooking ? (
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -223,7 +260,11 @@ export default async function AccountInquiryDetailPage({ params }: Props) {
               ) : isStaffPreview ? (
                 <Badge variant="outline">Customer checkout button appears here for {inq.email}</Badge>
               ) : (
-                <InquiryQuotationCheckout inquiryId={inq.id} amountCents={quote.amountCents} />
+                <InquiryQuotationCheckout
+                  inquiryId={inq.id}
+                  amountCents={quote.amountCents}
+                  needsPhone={!inq.phone?.trim()}
+                />
               )}
             </div>
           </div>
@@ -269,6 +310,9 @@ export default async function AccountInquiryDetailPage({ params }: Props) {
                     <strong className="font-medium text-[#1f2b4d]">Route:</strong>{" "}
                     {meta.pickupLocation} → {meta.dropoffLocation}
                   </span>
+                </span>
+                <span>
+                  {meta.driverOption === "self_drive" ? "Self-drive" : "With driver"}
                 </span>
                 <span>
                   {meta.drivingArea === "outside_valley"

@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, KeyRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
@@ -28,9 +28,17 @@ export function VehicleCard({ vehicle }: { vehicle: VehicleRecord }) {
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           className="hover-zoom-img object-cover"
         />
-        <span className="absolute left-3.5 top-3.5 rounded-full border border-white/40 bg-white/88 px-3 py-1 text-[11px] font-semibold tracking-wide text-[#1f2b4d] backdrop-blur-md">
-          {VEHICLE_CATEGORY_LABELS[vehicle.category]}
-        </span>
+        <div className="absolute left-3.5 top-3.5 flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full border border-white/40 bg-white/88 px-3 py-1 text-[11px] font-semibold tracking-wide text-[#1f2b4d] backdrop-blur-md">
+            {VEHICLE_CATEGORY_LABELS[vehicle.category]}
+          </span>
+          {vehicle.allowSelfDrive ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-900 backdrop-blur-md">
+              <KeyRound className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+              Self-drive
+            </span>
+          ) : null}
+        </div>
       </Link>
 
       <div className="flex flex-1 flex-col p-6">
@@ -64,7 +72,11 @@ export function VehicleCard({ vehicle }: { vehicle: VehicleRecord }) {
         ) : null}
 
         <div className="mt-auto flex items-center justify-between border-t border-border/80 pt-4 text-xs">
-          <span className="text-muted-foreground">Enquiry only · Driver included</span>
+          <span className="text-muted-foreground">
+            {vehicle.allowSelfDrive
+              ? "Enquiry only · Driver or self-drive"
+              : "Enquiry only · Driver included"}
+          </span>
           <Link
             href={`/book?service=rental&vehicle=${vehicle.slug}`}
             className="inline-flex min-h-[36px] items-center gap-1 font-semibold text-[#3d8fce] transition-colors hover:text-[#1f2b4d]"

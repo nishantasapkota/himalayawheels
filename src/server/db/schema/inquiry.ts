@@ -1,6 +1,11 @@
 import { sql } from "drizzle-orm";
 import { check, index, jsonb, pgTable, text, uuid } from "drizzle-orm/pg-core";
-import type { DrivingArea, TransmissionPreference, VehicleCategory } from "../../../lib/constants";
+import type {
+  DriverOption,
+  DrivingArea,
+  TransmissionPreference,
+  VehicleCategory,
+} from "../../../lib/constants";
 import { user } from "./auth";
 import { createdAt, updatedAt } from "./_shared";
 import { inquiryStatusEnum, inquiryTypeEnum } from "./enums";
@@ -45,6 +50,7 @@ export type VehicleRentalInquiryDetails = {
   endTime: string;
   passengers: number;
   drivingArea: DrivingArea;
+  driverOption?: DriverOption;
   transmissionPreference: TransmissionPreference;
   notes?: string;
 };
@@ -58,10 +64,16 @@ export type InquiryDetails =
   | CustomTripDetails
   | VehicleRentalInquiryDetails;
 
+export type InquiryQuotationItem = {
+  name: string;
+  priceCents: number;
+};
+
 export type InquiryQuotation = {
   amountCents: number;
   currency: "AUD";
   summaryLabel: string;
+  items?: InquiryQuotationItem[];
   pickupLocation: string;
   dropoffLocation: string;
   startDate: string;

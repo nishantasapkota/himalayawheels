@@ -72,7 +72,7 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
       <AdminPageHeader
         eyebrow="Catalog"
         title="Fleet Management"
-        description="Each row represents one physical bookable vehicle (always with driver). All changes are logged in the audit trail."
+        description="Each row represents one physical bookable vehicle (with driver, or optional self-drive). All changes are logged in the audit trail."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-black/[0.06] tabular-nums">
             <strong className="font-semibold text-foreground">{result.totalCount}</strong> vehicles
@@ -214,15 +214,25 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
             <div className="sm:col-span-2 lg:col-span-3">
               <ImageUploadField folder="vehicles" />
             </div>
-            <label className="flex items-center gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                name="isActive"
-                defaultChecked
-                className="h-4 w-4 accent-primary"
-              />
-              Active in public catalog
-            </label>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 sm:col-span-2 lg:col-span-3">
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  name="isActive"
+                  defaultChecked
+                  className="h-4 w-4 accent-primary"
+                />
+                Active in public catalog
+              </label>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  name="allowSelfDrive"
+                  className="h-4 w-4 accent-primary"
+                />
+                Allow self-drive (customers can choose to drive themselves)
+              </label>
+            </div>
           </div>
         </AdminActionForm>
       </AdminCollapsibleCreate>
@@ -302,9 +312,19 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                     {formatAud(v.dailyPriceCents)}
                   </td>
                   <td className="px-5 py-3.5">
-                    <Badge variant={v.isActive ? "default" : "secondary"}>
-                      {v.isActive ? "Active" : "Hidden"}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={v.isActive ? "default" : "secondary"}>
+                        {v.isActive ? "Active" : "Hidden"}
+                      </Badge>
+                      {v.allowSelfDrive ? (
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-200 bg-emerald-50 text-emerald-800"
+                        >
+                          Self-drive
+                        </Badge>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     <VehicleRowActions
@@ -322,6 +342,7 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                         dailyPriceCents: v.dailyPriceCents,
                         imageUrl: v.images[0]?.url ?? null,
                         features: v.features,
+                        allowSelfDrive: v.allowSelfDrive,
                         isActive: v.isActive,
                         sortOrder: v.sortOrder,
                       }}

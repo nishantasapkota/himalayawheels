@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
+import { DRIVER_OPTION_LABELS, VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
 import { env } from "@/config/env";
 import { db, schema } from "@/server/db";
 import { getEmailProvider } from "@/server/integrations/email";
@@ -152,6 +152,7 @@ export async function createVehicleRentalInquiry(
       name: schema.vehicle.name,
       category: schema.vehicle.category,
       seatsMax: schema.vehicle.seatsMax,
+      allowSelfDrive: schema.vehicle.allowSelfDrive,
     })
     .from(schema.vehicle)
     .where(and(eq(schema.vehicle.slug, input.vehicleSlug), eq(schema.vehicle.isActive, true)))
@@ -164,10 +165,21 @@ export async function createVehicleRentalInquiry(
     };
   }
 
+  if (input.driverOption === "self_drive" && (!vehicle || !vehicle.allowSelfDrive)) {
+    return {
+      ok: false,
+      error: vehicle
+        ? `Self-drive is not available for ${vehicle.name}. Please choose with driver.`
+        : "Self-drive is only available for eligible vehicles.",
+    };
+  }
+
   const resolvedVehicleName = vehicle?.name ?? input.vehicleName ?? input.vehicleSlug;
+  const driverLabel = DRIVER_OPTION_LABELS[input.driverOption];
 
   const summary = [
     `Vehicle: ${resolvedVehicleName}`,
+    `Driver option: ${driverLabel}`,
     `Dates: ${input.startDate} ${input.startTime} → ${input.endDate} ${input.endTime} (Nepal Time)`,
     `Pick-up: ${input.pickupLocation}`,
     `Drop-off: ${input.dropoffLocation}`,
@@ -198,6 +210,7 @@ export async function createVehicleRentalInquiry(
         endTime: input.endTime,
         passengers: input.passengers,
         drivingArea: input.drivingArea,
+        driverOption: input.driverOption,
         transmissionPreference: input.transmissionPreference,
         ...(input.notes ? { notes: input.notes } : {}),
       },
@@ -218,6 +231,7 @@ export async function createVehicleRentalInquiry(
       endTime: input.endTime,
       passengers: input.passengers,
       drivingArea: input.drivingArea,
+      driverOption: input.driverOption,
       transmissionPreference: input.transmissionPreference,
       notes: input.notes,
     }),

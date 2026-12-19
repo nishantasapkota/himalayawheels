@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { type FormEvent, Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, Suspense, useEffect, useState } from "react";
+import { ResendVerificationButton } from "@/components/auth/resend-verification-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,30 +11,54 @@ import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 import { safeNextPath } from "@/lib/safe-redirect";
 
-
-
 function SignInForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const requestedNext = safeNextPath(searchParams.get("next"));
+  const resetToken = searchParams.get("token");
+  const passwordResetSuccess = searchParams.get("reset") === "1";
+  const callbackError = searchParams.get("error");
+  const callbackURL = requestedNext ?? "/account";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(
+    callbackError === "TOKEN_EXPIRED" || callbackError === "INVALID_TOKEN",
+  );
   const [loading, setLoading] = useState(false);
+
+  // Support any legacy password-reset links that targeted /sign-in?token=...
+  useEffect(() => {
+    if (resetToken) {
+      router.replace(`/reset-password?token=${encodeURIComponent(resetToken)}`);
+    }
+  }, [resetToken, router]);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setNeedsVerification(false);
     setLoading(true);
 
     try {
       const { data, error: authError } = await authClient.signIn.email({
         email: email.trim().toLowerCase(),
         password,
+        ...(requestedNext ? { callbackURL: requestedNext } : {}),
       });
 
       if (authError) {
-        setError("Invalid email or password, or your email address is not yet verified.");
+        if (authError.code === "EMAIL_NOT_VERIFIED" || authError.status === 403) {
+          setNeedsVerification(true);
+          setError(
+            "Your email address is not yet verified. Check your inbox or resend the verification email below.",
+          );
+        } else if (authError.status === 429) {
+          setError("Too many sign-in attempts. Please wait a few minutes and try again.");
+        } else {
+          setError("Invalid email or password.");
+        }
         setLoading(false);
         return;
       }
@@ -60,6 +85,23 @@ function SignInForm() {
         </CardDescription>
       </CardHeader>
       <CardContent>
+        {passwordResetSuccess ? (
+          <p
+            role="status"
+            className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800"
+          >
+            Your password has been reset. You can now sign in with your new password.
+          </p>
+        ) : null}
+
+        {callbackError && !error ? (
+          <p role="alert" className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {callbackError === "TOKEN_EXPIRED" || callbackError === "INVALID_TOKEN"
+              ? "That verification link is invalid or has expired. Enter your email below and request a new link."
+              : "Authentication could not be completed. Please try again."}
+          </p>
+        ) : null}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="signin-email">Email</Label>
@@ -103,6 +145,16 @@ function SignInForm() {
             {loading ? "Signing in..." : "Sign in"}
           </Button>
         </form>
+
+        {needsVerification ? (
+          <div className="mt-4">
+            <ResendVerificationButton
+              email={email}
+              callbackURL={callbackURL}
+              className="w-full"
+            />
+          </div>
+        ) : null}
 
         <p className="mt-5 text-center text-xs text-muted-foreground">
           New to Himalaya Wheels?{" "}

@@ -49,6 +49,7 @@ function createInMemoryWebhookHarness(initialBooking: MockBooking) {
         totalCents: b.totalCents,
         amountPaidCents: b.amountPaidCents,
         secureBookingUrl: "http://localhost:3000/booking/HW-23456789?token=test",
+        customerHasAccount: false,
       } };
     },
     async expireCheckoutSession(params) {

@@ -35,6 +35,7 @@ export const vehicle = pgTable(
     currency: currencyColumn(),
     images: jsonb("images").$type<StoredImage[]>().notNull().default([]),
     features: text("features").array().notNull().default(sql`'{}'::text[]`),
+    allowSelfDrive: boolean("allow_self_drive").notNull().default(false),
     isActive: boolean("is_active").notNull().default(true),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: createdAt(),

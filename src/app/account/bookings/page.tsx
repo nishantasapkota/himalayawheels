@@ -18,7 +18,6 @@ export const metadata: Metadata = {
 export default async function AccountBookingsPage() {
   const session = await requirePageUser("/sign-in?next=/account/bookings");
   const bookings = await listCustomerBookings(session.user.id, session.user.email);
-  const nowMs = Date.now();
 
   const serialized: SerializedBookingItem[] = bookings.map((b) => ({
     id: b.id,
@@ -31,7 +30,7 @@ export default async function AccountBookingsPage() {
     dropoffLocation: b.dropoffLocation,
     startFormatted: formatNepalDateTime(b.startAt),
     endFormatted: formatNepalDateTime(b.endAt),
-    isUpcoming: b.startAt.getTime() >= nowMs,
+    isUpcoming: Boolean(b.isUpcoming),
     passengers: b.passengers,
     flightNumber: b.flightNumber,
     totalCents: b.totalCents,

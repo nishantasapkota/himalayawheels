@@ -150,7 +150,8 @@ async function BookingDetailContent({ params, searchParams }: Props) {
               {booking.pricingSnapshot.lines.map((line, i) => (
                 <div key={i} className="flex justify-between gap-4">
                   <span className="text-muted-foreground">
-                    {line.label} × {line.quantity}
+                    {line.label}
+                    {line.quantity > 1 ? ` × ${line.quantity}` : ""}
                   </span>
                   <span className="font-medium text-[#1f2b4d] tabular-nums">
                     {formatAud(line.totalCents)}
@@ -193,7 +194,7 @@ async function BookingDetailContent({ params, searchParams }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-6">
-            {booking.status === "confirmed" || booking.status === "pending_payment" ? (
+            {booking.canCancel ? (
               <CancelBookingButton reference={booking.reference} guestToken={token} />
             ) : null}
             <Button asChild variant="outline" className="min-h-[40px] rounded-xl">
