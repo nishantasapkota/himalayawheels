@@ -64,6 +64,8 @@ export const transferRate = pgTable(
       .references(() => transferZone.id, { onDelete: "cascade" }),
     vehicleCategory: vehicleCategoryEnum("vehicle_category").notNull(),
     priceCents: integer("price_cents").notNull(),
+    /** One-way price on dates in the `holiday` table. Null means the normal price. */
+    holidayPriceCents: integer("holiday_price_cents"),
     currency: currencyColumn(),
     estimatedDurationMinutes: integer("estimated_duration_minutes").notNull(),
     isActive: boolean("is_active").notNull().default(true),
@@ -74,6 +76,7 @@ export const transferRate = pgTable(
     uniqueIndex("transfer_rate_route_category_idx").on(t.airportZoneId, t.destinationZoneId, t.vehicleCategory),
     check("transfer_rate_distinct_zones", sql`${t.airportZoneId} <> ${t.destinationZoneId}`),
     check("transfer_rate_price_non_negative", sql`${t.priceCents} >= 0`),
+    check("transfer_rate_holiday_price_non_negative", sql`${t.holidayPriceCents} >= 0`),
     check("transfer_rate_duration_positive", sql`${t.estimatedDurationMinutes} > 0`),
     check("transfer_rate_currency_aud", audOnly),
   ],

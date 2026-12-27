@@ -1,13 +1,17 @@
 "use client";
 
 import { CheckCircle2, Plane } from "lucide-react";
-import { type FormEvent, useState, useTransition } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import type { z } from "zod";
 import { submitFlightInquiryAction } from "@/app/(public)/contact/actions";
+import { FormInput } from "@/components/forms/form-input";
 import { FLIGHT_AIRPORT_PRESETS, LocationSelect } from "@/components/forms/location-select";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { flightInquiryFormSchema } from "@/lib/form-schemas";
 
 export type FlightInquiryPrefill = {
   tripType?: string;
@@ -17,67 +21,59 @@ export type FlightInquiryPrefill = {
   adults?: string;
 };
 
+type FlightFormInput = z.input<typeof flightInquiryFormSchema>;
+type FlightFormOutput = z.output<typeof flightInquiryFormSchema>;
+
 export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill }) {
-  const [isPending, startTransition] = useTransition();
-  const [tripType, setTripType] = useState<"one_way" | "return" | "multi_city">(
-    prefill?.tripType === "one_way" || prefill?.tripType === "multi_city"
-      ? prefill.tripType
-      : "return",
-  );
-  const [from, setFrom] = useState(prefill?.from || "Sydney (SYD)");
-  const [to, setTo] = useState(prefill?.to || "Kathmandu (KTM)");
-  const [departureDate, setDepartureDate] = useState(prefill?.departureDate || "");
-  const [returnDate, setReturnDate] = useState("");
-  const [adults, setAdults] = useState(() => {
-    const parsed = Number(prefill?.adults);
-    return Number.isFinite(parsed) && parsed >= 1 && parsed <= 20 ? Math.floor(parsed) : 2;
+  const prefillAdults = Number(prefill?.adults);
+  const {
+    register,
+    control,
+    handleSubmit,
+    getValues,
+    formState: { errors, isSubmitting },
+  } = useForm<FlightFormInput, unknown, FlightFormOutput>({
+    resolver: zodResolver(flightInquiryFormSchema),
+    mode: "onTouched",
+    defaultValues: {
+      tripType:
+        prefill?.tripType === "one_way" || prefill?.tripType === "multi_city"
+          ? prefill.tripType
+          : "return",
+      from: prefill?.from || "Sydney (SYD)",
+      to: prefill?.to || "Kathmandu (KTM)",
+      departureDate: prefill?.departureDate || "",
+      returnDate: "",
+      adults: prefillAdults >= 1 && prefillAdults <= 20 ? Math.floor(prefillAdults) : 2,
+      children: 0,
+      infants: 0,
+      cabinClass: "economy",
+      preferredAirline: "",
+      name: "",
+      email: "",
+      phone: "+61 ",
+      notes: "",
+      website: "",
+    },
   });
-  const [children, setChildren] = useState(0);
-  const [infants, setInfants] = useState(0);
-  const [cabinClass, setCabinClass] = useState<"economy" | "premium_economy" | "business" | "first">(
-    "economy",
-  );
-  const [preferredAirline, setPreferredAirline] = useState("");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("+61 ");
-  const [notes, setNotes] = useState("");
-  const [website, setWebsite] = useState("");
+  const tripType = useWatch({ control, name: "tripType" });
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const onSubmit = handleSubmit(async (values) => {
     setError(null);
-    if (!from.trim() || !to.trim()) {
-      setError("Please select or enter both departure and destination airports.");
+    const res = await submitFlightInquiryAction({
+      ...values,
+      returnDate: values.tripType === "return" ? values.returnDate : undefined,
+      preferredAirline: values.preferredAirline || undefined,
+      notes: values.notes || undefined,
+    });
+    if (!res.ok) {
+      setError(res.error);
       return;
     }
-    startTransition(async () => {
-      const res = await submitFlightInquiryAction({
-        tripType,
-        from: from.trim(),
-        to: to.trim(),
-        departureDate,
-        returnDate: tripType === "return" ? returnDate : undefined,
-        adults,
-        children,
-        infants,
-        cabinClass,
-        preferredAirline: preferredAirline || undefined,
-        name,
-        email,
-        phone,
-        notes: notes || undefined,
-        website,
-      });
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      setSent(true);
-    });
-  }
+    setSent(true);
+  });
 
   if (sent) {
     return (
@@ -86,8 +82,8 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
           <CheckCircle2 className="mx-auto h-10 w-10 text-primary" aria-hidden="true" />
           <h2 className="mt-3 text-xl font-bold text-foreground">Airplane ticket enquiry submitted</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            Our team has received your route ({from} → {to}) and will review fare availability and
-            follow up at <strong>{email}</strong> (or via phone/WhatsApp). No online payment is
+            Our team has received your route ({getValues("from")} → {getValues("to")}) and will review fare availability and
+            follow up at <strong>{getValues("email")}</strong> (or via phone/WhatsApp). No online payment is
             taken for airplane ticket enquiries.
           </p>
         </CardContent>
@@ -98,15 +94,14 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
   return (
     <Card>
       <CardContent className="p-6 sm:p-8">
-        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
+        <form method="post" onSubmit={onSubmit} noValidate className="grid gap-4 sm:grid-cols-2">
           <div className="hidden" aria-hidden="true">
             <label htmlFor="fl-website">Website</label>
             <input
               id="fl-website"
               tabIndex={-1}
               autoComplete="off"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
+              {...register("website")}
             />
           </div>
 
@@ -114,8 +109,7 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
             <Label htmlFor="fl-type">Trip type</Label>
             <select
               id="fl-type"
-              value={tripType}
-              onChange={(e) => setTripType(e.target.value as "one_way" | "return" | "multi_city")}
+              {...register("tripType", { deps: ["returnDate"] })}
               className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
             >
               <option value="return">Return</option>
@@ -128,12 +122,7 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
             <Label htmlFor="fl-cabin">Cabin class</Label>
             <select
               id="fl-cabin"
-              value={cabinClass}
-              onChange={(e) =>
-                setCabinClass(
-                  e.target.value as "economy" | "premium_economy" | "business" | "first",
-                )
-              }
+              {...register("cabinClass")}
               className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
             >
               <option value="economy">Economy</option>
@@ -143,135 +132,140 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
             </select>
           </div>
 
-          <LocationSelect
-            id="fl-from"
-            label="From"
-            options={FLIGHT_AIRPORT_PRESETS}
-            value={from}
-            onChange={setFrom}
-            required
-            placeholder="e.g. Auckland (AKL) or London (LHR)"
-            customOptionLabel="Other — Enter custom airport / city"
-            customInputLabel="Custom departure airport or city"
+          <Controller
+            control={control}
+            name="from"
+            render={({ field, fieldState }) => (
+              <LocationSelect
+                id="fl-from"
+                label="From"
+                options={FLIGHT_AIRPORT_PRESETS}
+                value={field.value}
+                onChange={field.onChange}
+                selectRef={field.ref}
+                error={fieldState.error?.message}
+                required
+                placeholder="e.g. Auckland (AKL) or London (LHR)"
+                customOptionLabel="Other — Enter custom airport / city"
+                customInputLabel="Custom departure airport or city"
+              />
+            )}
           />
 
-          <LocationSelect
-            id="fl-to"
-            label="To"
-            options={FLIGHT_AIRPORT_PRESETS}
-            value={to}
-            onChange={setTo}
-            required
-            placeholder="e.g. Tumlingtar (TMI) or Jomsom (JMO)"
-            customOptionLabel="Other — Enter custom airport / city"
-            customInputLabel="Custom destination airport or city"
+          <Controller
+            control={control}
+            name="to"
+            render={({ field, fieldState }) => (
+              <LocationSelect
+                id="fl-to"
+                label="To"
+                options={FLIGHT_AIRPORT_PRESETS}
+                value={field.value}
+                onChange={field.onChange}
+                selectRef={field.ref}
+                error={fieldState.error?.message}
+                required
+                placeholder="e.g. Tumlingtar (TMI) or Jomsom (JMO)"
+                customOptionLabel="Other — Enter custom airport / city"
+                customInputLabel="Custom destination airport or city"
+              />
+            )}
           />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="fl-dep">Departure date</Label>
-            <Input
-              id="fl-dep"
-              type="date"
-              required
-              value={departureDate}
-              onChange={(e) => setDepartureDate(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="fl-dep"
+            label="Departure date"
+            type="date"
+            required
+            error={errors.departureDate?.message}
+            {...register("departureDate", { deps: ["returnDate"] })}
+          />
 
           {tripType === "return" ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="fl-ret">Return date</Label>
-              <Input
-                id="fl-ret"
-                type="date"
-                value={returnDate}
-                onChange={(e) => setReturnDate(e.target.value)}
-              />
-            </div>
+            <FormInput
+              id="fl-ret"
+              label="Return date"
+              type="date"
+              error={errors.returnDate?.message}
+              {...register("returnDate")}
+            />
           ) : null}
 
           <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="fl-adults">Adults</Label>
-              <Input
-                id="fl-adults"
-                type="number"
-                min={1}
-                max={20}
-                value={adults}
-                onChange={(e) => setAdults(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="fl-children">Children (2–11)</Label>
-              <Input
-                id="fl-children"
-                type="number"
-                min={0}
-                max={20}
-                value={children}
-                onChange={(e) => setChildren(Number(e.target.value))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="fl-infants">Infants (&lt;2)</Label>
-              <Input
-                id="fl-infants"
-                type="number"
-                min={0}
-                max={10}
-                value={infants}
-                onChange={(e) => setInfants(Number(e.target.value))}
-              />
-            </div>
+            <FormInput
+              id="fl-adults"
+              label="Adults"
+              type="number"
+              min={1}
+              max={20}
+              error={errors.adults?.message}
+              {...register("adults")}
+            />
+            <FormInput
+              id="fl-children"
+              label="Children (2–11)"
+              type="number"
+              min={0}
+              max={20}
+              error={errors.children?.message}
+              {...register("children")}
+            />
+            <FormInput
+              id="fl-infants"
+              label="Infants (&lt;2)"
+              type="number"
+              min={0}
+              max={10}
+              error={errors.infants?.message}
+              {...register("infants")}
+            />
           </div>
 
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="fl-airline">Preferred airline (optional)</Label>
-            <Input
+          <div className="sm:col-span-2">
+            <FormInput
               id="fl-airline"
+              label="Preferred airline (optional)"
               placeholder="e.g. Qatar Airways, Singapore Airlines, Buddha Air"
-              value={preferredAirline}
-              onChange={(e) => setPreferredAirline(e.target.value)}
+              error={errors.preferredAirline?.message}
+              {...register("preferredAirline")}
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="fl-name">Your name</Label>
-            <Input id="fl-name" required value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
+          <FormInput
+            id="fl-name"
+            label="Your name"
+            required
+            autoComplete="name"
+            error={errors.name?.message}
+            {...register("name")}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="fl-email">Email</Label>
-            <Input
-              id="fl-email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="fl-email"
+            label="Email"
+            type="email"
+            required
+            autoComplete="email"
+            error={errors.email?.message}
+            {...register("email")}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="fl-phone">Phone / WhatsApp</Label>
-            <Input
-              id="fl-phone"
-              type="tel"
-              required
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="fl-phone"
+            label="Phone / WhatsApp"
+            type="tel"
+            required
+            error={errors.phone?.message}
+            {...register("phone")}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="fl-notes">Notes (optional)</Label>
-            <Input
-              id="fl-notes"
-              placeholder="Bundle airport pickup, flexible dates..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="fl-notes"
+            label="Notes (optional)"
+            placeholder="Bundle airport pickup, flexible dates..."
+            error={errors.notes?.message}
+            {...register("notes")}
+          />
 
           {error ? (
             <p role="alert" className="text-xs text-destructive sm:col-span-2">
@@ -280,9 +274,14 @@ export function FlightInquiryForm({ prefill }: { prefill?: FlightInquiryPrefill 
           ) : null}
 
           <div className="sm:col-span-2 pt-2">
-            <Button type="submit" size="lg" className="w-full" disabled={isPending}>
+            <Button
+              type="submit"
+              size="lg"
+              className="h-auto min-h-11 w-full whitespace-normal py-2"
+              disabled={isSubmitting}
+            >
               <Plane className="h-4 w-4" aria-hidden="true" />
-              {isPending ? "Submitting enquiry..." : "Submit Airplane Ticket Enquiry"}
+              {isSubmitting ? "Submitting enquiry..." : "Submit Airplane Ticket Enquiry"}
             </Button>
           </div>
         </form>

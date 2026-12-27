@@ -73,7 +73,7 @@ async function ToursAdminContent({ searchParams }: { searchParams: SearchParams 
       <AdminPageHeader
         eyebrow="Catalog"
         title="Tour Packages"
-        description="Manage multi-day private vehicle tours. Prices are flat per private group in AUD cents."
+        description="Manage multi-day private vehicle tours. Prices are flat per private group in AUD."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-black/[0.06] tabular-nums">
             <strong className="font-semibold text-foreground">{result.totalCount}</strong> tours
@@ -148,14 +148,27 @@ async function ToursAdminContent({ searchParams }: { searchParams: SearchParams 
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="t-price">Base price (AUD cents)</Label>
+              <Label htmlFor="t-price">Base price (AUD $)</Label>
               <input
                 id="t-price"
-                name="basePriceCents"
+                name="basePriceAud"
                 type="number"
                 min={0}
+                step="0.01"
                 required
-                placeholder="125000"
+                placeholder="1250"
+                className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="t-holiday-price">Holiday price (AUD $, optional)</Label>
+              <input
+                id="t-holiday-price"
+                name="holidayPriceAud"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Same as normal"
                 className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
               />
             </div>
@@ -285,6 +298,11 @@ async function ToursAdminContent({ searchParams }: { searchParams: SearchParams 
                   </td>
                   <td className="px-5 py-3.5 font-semibold text-foreground tabular-nums">
                     {formatAud(t.basePriceCents)}
+                    {t.holidayPriceCents !== null ? (
+                      <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+                        Holiday {formatAud(t.holidayPriceCents)}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-5 py-3.5">
                     <TourAddonsManager tourId={t.id} initialAddons={t.addons ?? []} />
@@ -306,6 +324,7 @@ async function ToursAdminContent({ searchParams }: { searchParams: SearchParams 
                         vehicleType: t.vehicleType,
                         maxPassengers: t.maxPassengers,
                         basePriceCents: t.basePriceCents,
+                        holidayPriceCents: t.holidayPriceCents,
                         imageUrl: t.images[0]?.url ?? null,
                         tags: t.tags,
                         addons: t.addons ?? [],

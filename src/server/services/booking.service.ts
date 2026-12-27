@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { env } from "@/config/env";
+import { normalizeCouponCode } from "@/lib/coupons";
 import { formatAud } from "@/lib/formatters";
 import { db, schema } from "@/server/db";
 import { getStripeGateway } from "@/server/integrations/stripe";
@@ -10,7 +11,11 @@ import {
   classifyCheckoutSession,
 } from "@/server/integrations/stripe/session-state";
 import { checkoutSessionIdempotencyKey } from "@/server/integrations/stripe/idempotency";
-import { pickVehicleForCategory } from "@/server/services/availability.service";
+import {
+  findTransferCapacityIssue,
+  pickVehicleForCategory,
+} from "@/server/services/availability.service";
+import { reserveCoupon } from "@/server/services/coupon.service";
 import { sendCustomQuoteNotifications } from "@/server/services/email.service";
 import { createAdminNotification } from "@/server/services/notification.service";
 import {
@@ -236,6 +241,63 @@ export async function releaseExcessHolds(
 }
 
 /**
+ * Frees a coupon the customer reserved in an earlier checkout they didn't finish, so they can
+ * go back and try again with the same code. Only their own holds are closed, in Stripe first;
+ * one that is already paid or can't be checked keeps its reservation.
+ */
+export async function releaseOwnCouponHolds(
+  email: string,
+  couponCode: string,
+  owner: HoldOwner,
+): Promise<void> {
+  if (!owner.userId && owner.browserHoldIds.length === 0) return;
+
+  const holds = await db
+    .select({
+      id: schema.booking.id,
+      userId: schema.booking.userId,
+      stripeCheckoutSessionId: schema.booking.stripeCheckoutSessionId,
+    })
+    .from(schema.booking)
+    .innerJoin(schema.coupon, eq(schema.booking.couponId, schema.coupon.id))
+    .where(
+      and(
+        eq(schema.coupon.code, normalizeCouponCode(couponCode)),
+        eq(schema.booking.status, "pending_payment"),
+        eq(
+          sql`lower(${schema.booking.customerEmail})`,
+          email.trim().toLowerCase(),
+        ),
+      ),
+    );
+
+  for (const hold of holds) {
+    if (!isOwnHold(hold, owner)) continue;
+    if (hold.stripeCheckoutSessionId) {
+      try {
+        if (
+          (await closeCheckoutSession(hold.stripeCheckoutSessionId)) ===
+          "paid_or_processing"
+        ) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+    }
+    await db
+      .update(schema.booking)
+      .set({ status: "expired", expiresAt: null })
+      .where(
+        and(
+          eq(schema.booking.id, hold.id),
+          eq(schema.booking.status, "pending_payment"),
+        ),
+      );
+  }
+}
+
+/**
  * Closes every open balance link (payment request) for a booking in Stripe, then marks it
  * cancelled. Stops at the first link that has already been paid or is still settling and
  * returns `"paid_or_processing"` without cancelling it, so the webhook can record that
@@ -330,7 +392,13 @@ export function buildCheckoutSuccessUrl(reference: string): string {
 export type CreateBookingResult =
   /** `bookingId` is for the server action's hold cookie; the action does not return it. */
   | { ok: true; reference: string; checkoutUrl: string; bookingId: string }
-  | { ok: false; error: string; requiresEnquiry?: boolean };
+  | {
+      ok: false;
+      error: string;
+      requiresEnquiry?: boolean;
+      /** The coupon was refused; nothing was booked or charged. */
+      couponRejected?: boolean;
+    };
 
 export async function createBookingAndCheckout(
   rawInput: CheckoutBookingInput,
@@ -384,6 +452,7 @@ export async function createBookingAndCheckout(
             vehicleCategory: input.vehicleCategory,
             startDate: input.startDate,
             startTime: input.startTime,
+            hotelStay: input.hotelStay,
           }
         : input.serviceType === "city_transfer"
           ? {
@@ -427,7 +496,7 @@ export async function createBookingAndCheckout(
     };
   }
 
-  if (input.passengers > quoted.maxPassengers) {
+  if (quoted.maxPassengers !== null && input.passengers > quoted.maxPassengers) {
     return {
       ok: false,
       error: `This option accommodates up to ${quoted.maxPassengers} passengers.`,
@@ -440,15 +509,19 @@ export async function createBookingAndCheckout(
     input.serviceType === "city_transfer"
   ) {
     // No availability check: overlapping transfers are fine because extra vehicles are
-    // sourced from partner rental services. This only fixes the class and seat capacity.
-    const vehicle = await pickVehicleForCategory({
+    // sourced from partner rental services. This only fixes the class and its capacity.
+    const party = {
       category: input.vehicleCategory,
       passengers: input.passengers,
-    });
+      bags: input.luggageCount,
+    };
+    const vehicle = await pickVehicleForCategory(party);
     if (!vehicle) {
+      const issue = await findTransferCapacityIssue(party);
       return {
         ok: false,
-        error: `That vehicle class cannot seat ${input.passengers} passengers. Please choose a larger vehicle class.`,
+        error: issue?.message ?? "That vehicle class isn't available. Please try again.",
+        requiresEnquiry: issue?.kind === "oversized",
       };
     }
     vehicleId = vehicle.id;
@@ -461,11 +534,12 @@ export async function createBookingAndCheckout(
     .trim()
     .toLowerCase();
 
-  await releaseExcessHolds(
-    customerEmail,
-    { userId: actorUserId, browserHoldIds },
-    now,
-  );
+  const holdOwner: HoldOwner = { userId: actorUserId, browserHoldIds };
+  await releaseExcessHolds(customerEmail, holdOwner, now);
+  const couponCode = input.couponCode || null;
+  if (couponCode) {
+    await releaseOwnCouponHolds(customerEmail, couponCode, holdOwner);
+  }
 
   const bookingId = crypto.randomUUID();
   const reference = generateBookingReference();
@@ -491,7 +565,7 @@ export async function createBookingAndCheckout(
         ? input.dropoffLocation
         : input.pickupLocation;
 
-  await db.insert(schema.booking).values({
+  const bookingValues: typeof schema.booking.$inferInsert = {
     id: bookingId,
     reference,
     userId: actorUserId,
@@ -530,7 +604,39 @@ export async function createBookingAndCheckout(
     pricingSnapshot: quoted.snapshot,
     expiresAt,
     accessTokenHash,
-  });
+  };
+
+  let snapshot = quoted.snapshot;
+  let amountDueNowCents = quoted.amountDueNowCents;
+  if (couponCode) {
+    // One transaction, so the coupon row stays locked until this booking counts as a use.
+    const reserved = await db.transaction(async (tx) => {
+      const coupon = await reserveCoupon(tx, {
+        code: couponCode,
+        email: customerEmail,
+        target: input.serviceType === "tour" ? "tour" : "transfer",
+        snapshot: quoted.snapshot,
+        paymentMode: quoted.paymentMode,
+        depositPercent: quoted.settings.depositPercent,
+      });
+      if (!coupon.ok) return coupon;
+      await tx.insert(schema.booking).values({
+        ...bookingValues,
+        ...coupon.booking,
+        totalCents: coupon.snapshot.totalCents,
+        depositCents: coupon.snapshot.depositCents,
+        pricingSnapshot: coupon.snapshot,
+      });
+      return coupon;
+    });
+    if (!reserved.ok) {
+      return { ok: false, error: reserved.error, couponRejected: true };
+    }
+    snapshot = reserved.snapshot;
+    amountDueNowCents = reserved.amountDueNowCents;
+  } else {
+    await db.insert(schema.booking).values(bookingValues);
+  }
 
   const baseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   const paymentType = quoted.paymentMode === "deposit" ? "deposit" : "full";
@@ -544,7 +650,7 @@ export async function createBookingAndCheckout(
       customerEmail,
       lineItemName: quoted.lineItemName,
       lineItemDescription: quoted.lineItemDescription,
-      amountCents: quoted.amountDueNowCents,
+      amountCents: amountDueNowCents,
       expiresAt,
       // The guest access token is NOT put in the Stripe success URL; the success page
       // authorises via the session id, which only the paying browser receives.
@@ -579,7 +685,7 @@ export async function createBookingAndCheckout(
     await createAdminNotification({
       type: "booking_created",
       title: `New booking started: ${reference}`,
-      body: `${input.customerName} · ${quoted.lineItemName} (${formatAud(quoted.snapshot.totalCents)})`,
+      body: `${input.customerName} · ${quoted.lineItemName} (${formatAud(snapshot.totalCents)})`,
       href: `/admin/bookings?q=${encodeURIComponent(reference)}`,
     });
 

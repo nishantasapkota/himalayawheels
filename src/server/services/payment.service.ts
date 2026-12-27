@@ -128,6 +128,8 @@ export function isOverpayment(params: {
 export function isQuoteBookingSuperseded(
   booking: {
     totalCents: number;
+    /** Taken off the quoted price by a coupon. */
+    discountCents?: number;
     pricingSnapshot: { quotedAt?: string };
   },
   inquiry:
@@ -139,7 +141,8 @@ export function isQuoteBookingSuperseded(
 ): boolean {
   if (!inquiry || inquiry.status !== "quoted") return true;
   if (!inquiry.quotation) return Boolean(booking.pricingSnapshot.quotedAt);
-  if (booking.totalCents !== inquiry.quotation.amountCents) return true;
+  const quotedCents = booking.totalCents + (booking.discountCents ?? 0);
+  if (quotedCents !== inquiry.quotation.amountCents) return true;
   if (
     booking.pricingSnapshot.quotedAt &&
     booking.pricingSnapshot.quotedAt !== inquiry.quotation.quotedAt

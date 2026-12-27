@@ -536,6 +536,7 @@ export async function adminUpsertVehicle(
         transmission: input.transmission,
         fuelType: input.fuelType,
         dailyPriceCents: input.dailyPriceCents,
+        holidayPriceCents: input.holidayPriceCents,
         ...(images.length > 0 ? { images } : {}),
         features,
         allowSelfDrive: input.allowSelfDrive,
@@ -552,6 +553,7 @@ export async function adminUpsertVehicle(
       metadata: {
         slug: input.slug,
         dailyPriceCents: input.dailyPriceCents,
+        holidayPriceCents: input.holidayPriceCents,
         allowSelfDrive: input.allowSelfDrive,
         isActive: input.isActive,
       },
@@ -572,6 +574,7 @@ export async function adminUpsertVehicle(
       transmission: input.transmission,
       fuelType: input.fuelType,
       dailyPriceCents: input.dailyPriceCents,
+      holidayPriceCents: input.holidayPriceCents,
       images:
         images.length > 0
           ? images
@@ -593,7 +596,11 @@ export async function adminUpsertVehicle(
     action: "vehicle.create",
     entity: "vehicle",
     entityId: created.id,
-    metadata: { slug: input.slug, dailyPriceCents: input.dailyPriceCents },
+    metadata: {
+      slug: input.slug,
+      dailyPriceCents: input.dailyPriceCents,
+      holidayPriceCents: input.holidayPriceCents,
+    },
   });
 }
 
@@ -628,6 +635,7 @@ export async function adminUpsertTour(
         vehicleType: input.vehicleType,
         maxPassengers: input.maxPassengers,
         basePriceCents: input.basePriceCents,
+        holidayPriceCents: input.holidayPriceCents,
         ...(images.length > 0 ? { images } : {}),
         tags,
         addons: input.addons,
@@ -645,6 +653,7 @@ export async function adminUpsertTour(
       metadata: {
         slug: input.slug,
         basePriceCents: input.basePriceCents,
+        holidayPriceCents: input.holidayPriceCents,
         isActive: input.isActive,
       },
     });
@@ -662,6 +671,7 @@ export async function adminUpsertTour(
       vehicleType: input.vehicleType,
       maxPassengers: input.maxPassengers,
       basePriceCents: input.basePriceCents,
+      holidayPriceCents: input.holidayPriceCents,
       images:
         images.length > 0
           ? images
@@ -687,6 +697,7 @@ export async function adminUpsertTour(
     metadata: {
       slug: input.slug,
       basePriceCents: input.basePriceCents,
+      holidayPriceCents: input.holidayPriceCents,
       addonsCount: input.addons.length,
     },
   });
@@ -838,6 +849,8 @@ export async function adminUpsertTransferRate(
   input: z.infer<typeof adminTransferRateInputSchema>,
 ) {
   const priceCents = Math.round(input.priceAud * 100);
+  const holidayPriceCents =
+    input.holidayPriceAud === null ? null : Math.round(input.holidayPriceAud * 100);
   const [upserted] = await db
     .insert(schema.transferRate)
     .values({
@@ -845,6 +858,7 @@ export async function adminUpsertTransferRate(
       destinationZoneId: input.destinationZoneId,
       vehicleCategory: input.vehicleCategory,
       priceCents,
+      holidayPriceCents,
       estimatedDurationMinutes: input.estimatedDurationMinutes,
       isActive: input.isActive,
     })
@@ -856,6 +870,7 @@ export async function adminUpsertTransferRate(
       ],
       set: {
         priceCents,
+        holidayPriceCents,
         estimatedDurationMinutes: input.estimatedDurationMinutes,
         isActive: input.isActive,
       },
@@ -872,6 +887,7 @@ export async function adminUpsertTransferRate(
       destinationZoneId: input.destinationZoneId,
       vehicleCategory: input.vehicleCategory,
       priceCents,
+      holidayPriceCents,
     },
   });
 }
@@ -937,6 +953,7 @@ export async function adminCreatePricingRule(
       metadata: {
         name: input.name,
         scope: input.scope,
+        adjustmentType: input.adjustmentType,
         adjustmentValue: input.adjustmentValue,
       },
     });
@@ -956,6 +973,7 @@ export async function adminCreatePricingRule(
     metadata: {
       name: input.name,
       scope: input.scope,
+      adjustmentType: input.adjustmentType,
       adjustmentValue: input.adjustmentValue,
     },
   });

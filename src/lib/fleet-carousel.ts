@@ -149,7 +149,7 @@ export function toFleetCarouselItem(
     name: slide.title || vehicle.name,
     specs: `${VEHICLE_CATEGORY_LABELS[vehicle.category]} · ${formatSeats(vehicle.seatsMin, vehicle.seatsMax)}`,
     detail: slide.description || vehicle.description || "",
-    price: `${formatAud(vehicle.dailyPriceCents)} / day`,
+    price: `From ${formatAud(vehicle.dailyPriceCents)} / day`,
     priceNote: slide.priceNote || DEFAULT_CAROUSEL_PRICE_NOTE,
     href: `/vehicles/${vehicle.slug}`,
     bookHref: `/book?service=vehicle_rental&vehicle=${encodeURIComponent(vehicle.slug)}`,

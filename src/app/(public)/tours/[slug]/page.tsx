@@ -216,11 +216,19 @@ export default async function TourDetailPage({
               {tour.title}
             </h1>
 
-            <div className="mt-6 flex items-baseline gap-2 border-y border-border py-5">
-              <span className="font-display text-4xl font-medium tabular-nums tracking-tight text-[#1f2b4d]">
-                {formatAud(tour.basePriceCents)}
-              </span>
-              <span className="text-sm text-muted-foreground">per private group</span>
+            <div className="mt-6 border-y border-border py-5">
+              <p className="text-sm text-muted-foreground">Starting from</p>
+              <p className="mt-1 flex items-baseline gap-2">
+                <span className="font-display text-4xl font-medium tabular-nums tracking-tight text-[#1f2b4d]">
+                  {formatAud(tour.basePriceCents)}
+                </span>
+                <span className="text-sm text-muted-foreground">per private group</span>
+              </p>
+              {tour.holidayPriceCents !== null ? (
+                <p className="mt-2 text-sm text-muted-foreground tabular-nums">
+                  {formatAud(tour.holidayPriceCents)} when starting on a holiday or in peak season
+                </p>
+              ) : null}
             </div>
 
             <dl className="mt-5 divide-y divide-border/70 text-sm">

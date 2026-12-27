@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { VEHICLE_CATEGORIES, VEHICLE_CATEGORY_LABELS, type VehicleCategory } from "@/lib/constants";
-import { formatAud } from "@/lib/formatters";
+import { centsToAudInput, formatAud } from "@/lib/formatters";
 import type { TourAddon } from "@/server/db/schema";
 
 export type AdminTourItem = {
@@ -25,6 +25,7 @@ export type AdminTourItem = {
   vehicleType: VehicleCategory;
   maxPassengers: number;
   basePriceCents: number;
+  holidayPriceCents: number | null;
   imageUrl: string | null;
   tags: string[];
   addons: TourAddon[];
@@ -83,6 +84,11 @@ export function TourRowActions({ tour }: { tour: AdminTourItem }) {
               <dt className="text-muted-foreground">Group Rate</dt>
               <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
                 {formatAud(tour.basePriceCents)}
+                {tour.holidayPriceCents !== null ? (
+                  <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+                    Holiday {formatAud(tour.holidayPriceCents)}
+                  </p>
+                ) : null}
               </dd>
             </div>
             <div>
@@ -205,14 +211,28 @@ export function TourRowActions({ tour }: { tour: AdminTourItem }) {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`et-price-${tour.id}`}>Base price (AUD cents)</Label>
+              <Label htmlFor={`et-price-${tour.id}`}>Base price (AUD $)</Label>
               <Input
                 id={`et-price-${tour.id}`}
-                name="basePriceCents"
+                name="basePriceAud"
                 type="number"
                 min={0}
+                step="0.01"
                 required
-                defaultValue={tour.basePriceCents}
+                defaultValue={centsToAudInput(tour.basePriceCents)}
+                className="tabular-nums"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`et-holiday-price-${tour.id}`}>Holiday price (AUD $, optional)</Label>
+              <Input
+                id={`et-holiday-price-${tour.id}`}
+                name="holidayPriceAud"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Same as normal"
+                defaultValue={tour.holidayPriceCents === null ? undefined : centsToAudInput(tour.holidayPriceCents)}
                 className="tabular-nums"
               />
             </div>

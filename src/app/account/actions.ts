@@ -13,6 +13,7 @@ import {
   createCheckoutFromInquiryQuotation,
   updateCustomerProfileName,
 } from "@/server/services/customer.service";
+import { couponCodeField } from "@/server/validators/booking";
 
 const cancelSchema = z.object({
   reference: z.string().trim().min(5).max(30),
@@ -106,13 +107,14 @@ export async function cancelCustomerBookingAction(
 const quotationCheckoutSchema = z.object({
   inquiryId: z.string().uuid("Invalid inquiry reference."),
   customerPhone: z.string().trim().max(30).optional(),
+  couponCode: couponCodeField,
 });
 
 export async function checkoutInquiryQuotationAction(
   input: unknown,
 ): Promise<
   | { ok: true; checkoutUrl: string; reference: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; couponRejected?: boolean }
 > {
   const rl = await enforceActionRateLimit("quotation_checkout", 10, 600);
   if (!rl.allowed) {
@@ -140,6 +142,7 @@ export async function checkoutInquiryQuotationAction(
     userEmail: session.user.email,
     customerPhone: parsed.data.customerPhone,
     browserHoldIds: await readBrowserHoldIds(),
+    couponCode: parsed.data.couponCode,
   });
   if (!result.ok) return result;
   await rememberBrowserHold(result.bookingId);

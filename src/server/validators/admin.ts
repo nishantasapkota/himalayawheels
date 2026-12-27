@@ -13,6 +13,8 @@ import {
   USER_ROLES,
   VEHICLE_CATEGORIES,
 } from "@/lib/constants";
+import { COUPON_CODE_PATTERN, COUPON_TARGETS, normalizeCouponCode } from "@/lib/coupons";
+import { HOLIDAY_KINDS } from "@/lib/holidays";
 import { sitePathImageSchema } from "@/lib/site-content/schema";
 import type { InquiryQuotationItem } from "@/server/db/schema/inquiry";
 
@@ -32,6 +34,43 @@ const optionalText = (max: number) =>
     .max(max)
     .optional()
     .transform((v) => (v ? v : undefined));
+
+/** Dollars typed by an admin, stored as whole cents. */
+const dollarsToCents = (dollars: number) => Math.round(dollars * 100);
+
+/**
+ * A price typed in AUD. Blank or missing is an error, never zero: `z.coerce` alone would turn
+ * an empty field into a free vehicle or tour.
+ */
+const audPrice = (maxAud: number) =>
+  z.preprocess(
+    (v) => (v === null || (typeof v === "string" && v.trim() === "") ? undefined : v),
+    z.coerce
+      .number("Enter a price in AUD.")
+      .min(0, "Price can't be negative.")
+      .max(maxAud, `Price can't be more than AUD $${maxAud.toLocaleString("en-AU")}.`),
+  );
+
+const blankToNull = (v: unknown) =>
+  v === undefined || (typeof v === "string" && v.trim() === "") ? null : v;
+
+/** An optional AUD price. Blank is null ("same as the normal price"), never zero. */
+const optionalAudPrice = (maxAud: number) =>
+  z.preprocess(
+    blankToNull,
+    z.coerce
+      .number("Enter the holiday price in AUD, or leave it blank.")
+      .min(0, "Price can't be negative.")
+      .max(maxAud, `Price can't be more than AUD $${maxAud.toLocaleString("en-AU")}.`)
+      .nullable(),
+  );
+
+const holidayPriceToCents = (aud: number | null) => (aud === null ? null : dollarsToCents(aud));
+
+const HOLIDAY_PRICE_TOO_LOW = {
+  path: ["holidayPriceAud"],
+  message: "The holiday price can't be lower than the normal price.",
+};
 
 export const adminBookingFilterSchema = z.object({
   status: z.enum(BOOKING_STATUSES).optional(),
@@ -56,24 +95,32 @@ export const adminCreateBalanceLinkSchema = z.object({
   bookingId: uuidSchema,
 });
 
-export const adminVehicleInputSchema = z.object({
-  id: uuidSchema.optional(),
-  slug: slugSchema,
-  name: z.string().trim().min(2).max(120),
-  category: z.enum(VEHICLE_CATEGORIES),
-  description: z.string().trim().max(1000).optional(),
-  seatsMin: z.coerce.number().int().min(1).max(60),
-  seatsMax: z.coerce.number().int().min(1).max(60),
-  bags: z.coerce.number().int().min(0).max(60),
-  transmission: z.enum(TRANSMISSIONS),
-  fuelType: z.enum(FUEL_TYPES),
-  dailyPriceCents: z.coerce.number().int().min(0).max(10_000_000),
-  imageUrl: z.string().trim().max(300).optional(),
-  featuresText: z.string().trim().max(1000).optional(),
-  allowSelfDrive: z.boolean().default(false),
-  isActive: z.boolean().default(true),
-  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
-});
+export const adminVehicleInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    slug: slugSchema,
+    name: z.string().trim().min(2).max(120),
+    category: z.enum(VEHICLE_CATEGORIES),
+    description: z.string().trim().max(1000).optional(),
+    seatsMin: z.coerce.number().int().min(1).max(60),
+    seatsMax: z.coerce.number().int().min(1).max(60),
+    bags: z.coerce.number().int().min(0).max(60),
+    transmission: z.enum(TRANSMISSIONS),
+    fuelType: z.enum(FUEL_TYPES),
+    dailyPriceAud: audPrice(100_000),
+    holidayPriceAud: optionalAudPrice(100_000),
+    imageUrl: z.string().trim().max(300).optional(),
+    featuresText: z.string().trim().max(1000).optional(),
+    allowSelfDrive: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+    sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  })
+  .refine((d) => d.holidayPriceAud === null || d.holidayPriceAud >= d.dailyPriceAud, HOLIDAY_PRICE_TOO_LOW)
+  .transform(({ dailyPriceAud, holidayPriceAud, ...data }) => ({
+    ...data,
+    dailyPriceCents: dollarsToCents(dailyPriceAud),
+    holidayPriceCents: holidayPriceToCents(holidayPriceAud),
+  }));
 
 export const tourAddonSchema = z.object({
   name: z.string().trim().min(1, "Add-on name is required").max(120),
@@ -98,23 +145,31 @@ export const tourAddonsListSchema = z
     }
   });
 
-export const adminTourInputSchema = z.object({
-  id: uuidSchema.optional(),
-  slug: slugSchema,
-  title: z.string().trim().min(3).max(160),
-  summary: z.string().trim().min(10).max(400),
-  description: z.string().trim().min(10).max(3000),
-  durationDays: z.coerce.number().int().min(1).max(60),
-  vehicleType: z.enum(VEHICLE_CATEGORIES),
-  maxPassengers: z.coerce.number().int().min(1).max(60),
-  basePriceCents: z.coerce.number().int().min(0).max(50_000_000),
-  imageUrl: z.string().trim().max(300).optional(),
-  tagsText: z.string().trim().max(300).optional(),
-  addons: tourAddonsListSchema.default([]),
-  requiresQuote: z.boolean().default(false),
-  isActive: z.boolean().default(true),
-  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
-});
+export const adminTourInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    slug: slugSchema,
+    title: z.string().trim().min(3).max(160),
+    summary: z.string().trim().min(10).max(400),
+    description: z.string().trim().min(10).max(3000),
+    durationDays: z.coerce.number().int().min(1).max(60),
+    vehicleType: z.enum(VEHICLE_CATEGORIES),
+    maxPassengers: z.coerce.number().int().min(1).max(60),
+    basePriceAud: audPrice(500_000),
+    holidayPriceAud: optionalAudPrice(500_000),
+    imageUrl: z.string().trim().max(300).optional(),
+    tagsText: z.string().trim().max(300).optional(),
+    addons: tourAddonsListSchema.default([]),
+    requiresQuote: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+    sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  })
+  .refine((d) => d.holidayPriceAud === null || d.holidayPriceAud >= d.basePriceAud, HOLIDAY_PRICE_TOO_LOW)
+  .transform(({ basePriceAud, holidayPriceAud, ...data }) => ({
+    ...data,
+    basePriceCents: dollarsToCents(basePriceAud),
+    holidayPriceCents: holidayPriceToCents(holidayPriceAud),
+  }));
 
 export const adminUpdateTourAddonsSchema = z.object({
   tourId: uuidSchema,
@@ -160,6 +215,7 @@ export const adminTransferRateInputSchema = z
     destinationZoneId: uuidSchema,
     vehicleCategory: z.enum(VEHICLE_CATEGORIES),
     priceAud: z.coerce.number().positive("Price must be greater than 0").max(500_000),
+    holidayPriceAud: optionalAudPrice(500_000),
     estimatedDurationMinutes: z.coerce.number().int().min(5, "Duration must be at least 5 mins").max(1440),
     isActive: z.boolean().default(true),
   })
@@ -171,21 +227,182 @@ export const adminTransferRateInputSchema = z
         message: "Airport and destination area must be different.",
       });
     }
+  })
+  .refine((d) => d.holidayPriceAud === null || d.holidayPriceAud >= d.priceAud, HOLIDAY_PRICE_TOO_LOW);
+
+const holidayDate = (message: string) => z.iso.date(message);
+
+/** There is deliberately no limit on how far ahead a holiday can be. */
+export const adminHolidayInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    name: z.string().trim().min(2, "Enter a name of at least 2 characters.").max(80),
+    kind: z.enum(HOLIDAY_KINDS, "Choose holiday or peak season."),
+    startsOn: holidayDate("Enter the first day."),
+    endsOn: holidayDate("Enter the last day."),
+  })
+  .refine((d) => d.endsOn >= d.startsOn, {
+    path: ["endsOn"],
+    message: "The last day can't be before the first day.",
   });
 
-export const adminPricingRuleInputSchema = z.object({
+export const adminSetHolidayActiveSchema = z.object({
+  holidayId: uuidSchema,
+  isActive: z.boolean(),
+});
+
+export const adminDeleteHolidaySchema = z.object({ holidayId: uuidSchema });
+
+export const adminPricingRuleInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    name: z.string().trim().min(2).max(120),
+    scope: z.enum(PRICING_RULE_SCOPES),
+    serviceType: z.enum(SERVICE_TYPES).optional(),
+    vehicleCategory: z.enum(VEHICLE_CATEGORIES).optional(),
+    vehicleId: uuidSchema.optional(),
+    tourId: uuidSchema.optional(),
+    startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    adjustmentType: z.enum(PRICING_ADJUSTMENT_TYPES),
+    /** Percent, or AUD for a fixed amount. Negative values are discounts. */
+    adjustmentAmount: z.preprocess(
+      (v) => (v === null || (typeof v === "string" && v.trim() === "") ? undefined : v),
+      z.coerce.number("Enter an adjustment.").min(-500_000).max(500_000),
+    ),
+    priority: z.coerce.number().int().min(0).max(1000).default(10),
+  })
+  .transform(({ adjustmentAmount, ...data }) => ({
+    ...data,
+    // Stored as basis points for percent rules and cents for fixed ones: both are 100x.
+    adjustmentValue: Math.round(adjustmentAmount * 100),
+  }));
+
+const optionalDate = z.preprocess(blankToNull, z.iso.date("Enter a valid date.").nullable());
+
+export const adminCouponInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    code: z
+      .string()
+      .transform(normalizeCouponCode)
+      .pipe(
+        z
+          .string()
+          .regex(
+            COUPON_CODE_PATTERN,
+            "Use 3 to 30 letters, numbers, hyphens or underscores for the code.",
+          ),
+      ),
+    description: z.preprocess(blankToNull, z.string().trim().max(200).nullable()),
+    discountType: z.enum(PRICING_ADJUSTMENT_TYPES),
+    /** Whole percent, or AUD dollars for a fixed amount. */
+    discountValue: z.preprocess(
+      blankToNull,
+      z.coerce
+        .number("Enter a discount.")
+        .positive("Enter a discount above zero.")
+        .max(100_000, "That discount is too large."),
+    ),
+    startsOn: optionalDate,
+    endsOn: optionalDate,
+    minSpend: z.preprocess(
+      blankToNull,
+      z.coerce.number().min(0.01, "Minimum spend must be above zero.").max(500_000).nullable(),
+    ),
+    maxUses: z.preprocess(
+      blankToNull,
+      z.coerce.number().int().min(1, "Total uses must be at least 1.").max(1_000_000).nullable(),
+    ),
+    appliesTo: z.array(z.enum(COUPON_TARGETS)).min(1, "Choose at least one service."),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.discountType === "percent" &&
+      (!Number.isInteger(data.discountValue) || data.discountValue > 99)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["discountValue"],
+        message: "Percentage discounts must be a whole number from 1 to 99.",
+      });
+    }
+    if (data.discountType === "fixed" && dollarsToCents(data.discountValue) < 1) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["discountValue"],
+        message: "Enter a discount of at least one cent.",
+      });
+    }
+    if (data.startsOn && data.endsOn && data.endsOn < data.startsOn) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["endsOn"],
+        message: "The last day can't be before the first day.",
+      });
+    }
+  })
+  .transform(({ minSpend, ...data }) => ({
+    ...data,
+    discountValue:
+      data.discountType === "fixed" ? dollarsToCents(data.discountValue) : data.discountValue,
+    minSpendCents: minSpend === null ? null : dollarsToCents(minSpend),
+  }));
+
+const uniqueNames = (rows: readonly { name: string }[]) =>
+  new Set(rows.map((r) => r.name.toLowerCase())).size === rows.length;
+
+export const adminHotelAddonInputSchema = z.object({
   id: uuidSchema.optional(),
-  name: z.string().trim().min(2).max(120),
-  scope: z.enum(PRICING_RULE_SCOPES),
-  serviceType: z.enum(SERVICE_TYPES).optional(),
-  vehicleCategory: z.enum(VEHICLE_CATEGORIES).optional(),
-  vehicleId: uuidSchema.optional(),
-  tourId: uuidSchema.optional(),
-  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  adjustmentType: z.enum(PRICING_ADJUSTMENT_TYPES),
-  adjustmentValue: z.coerce.number().int(),
-  priority: z.coerce.number().int().min(0).max(1000).default(10),
+  zoneIds: z.array(uuidSchema).min(1, "Choose at least one destination area."),
+  roomTypes: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, "Enter a name for every room type.").max(80),
+        priceCents: z
+          .number()
+          .int()
+          .min(1, "Enter a price above zero for every room type.")
+          .max(1_000_000, "Room prices can't be above $10,000 a night."),
+      }),
+    )
+    .min(1, "Add at least one room type.")
+    .max(20, "Add up to 20 room types.")
+    .refine(uniqueNames, "Each room type needs a different name."),
+  extras: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, "Enter a name for every extra.").max(80),
+        priceCents: z
+          .number()
+          .int()
+          .min(0, "Enter a price for every extra. Use 0 if it's free.")
+          .max(1_000_000, "Extras can't be above $10,000."),
+        group: z.preprocess(blankToNull, z.string().trim().max(60).nullable()),
+      }),
+    )
+    .max(30, "Add up to 30 extras.")
+    .refine(uniqueNames, "Each extra needs a different name.")
+    // "Meals" and "meals" are one group; the first spelling wins.
+    .transform((extras) => {
+      const spelling = new Map<string, string>();
+      return extras.map((extra) => {
+        if (extra.group === null) return extra;
+        const key = extra.group.toLowerCase();
+        if (!spelling.has(key)) spelling.set(key, extra.group);
+        return { ...extra, group: spelling.get(key)! };
+      });
+    }),
+});
+
+export const adminSetHotelAddonActiveSchema = z.object({
+  hotelId: uuidSchema,
+  isActive: z.boolean(),
+});
+
+export const adminSetCouponActiveSchema = z.object({
+  couponId: uuidSchema,
+  isActive: z.boolean(),
 });
 
 export const adminInquiryFilterSchema = z.object({

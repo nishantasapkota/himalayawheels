@@ -6,6 +6,7 @@ import { BookingWizard, type WizardPrefill } from "@/components/forms/booking-wi
 import { getTourCoverImage, getVehicleCoverImage } from "@/lib/catalog-images";
 import { getSession } from "@/server/auth/session";
 import { listTours, listTransferCatalog, listVehicles } from "@/server/services/catalog.service";
+import { listActiveHotelAddons } from "@/server/services/hotel-addon.service";
 import { getSiteSettings } from "@/server/services/cms.service";
 import { getPageContent } from "@/server/services/site-content.service";
 
@@ -18,13 +19,14 @@ const CHIP_ICONS = [Wallet, Clock, ShieldCheck];
 
 async function getCachedWizardCatalog() {
   "use cache";
-  cacheTag("vehicles", "tours", "transfers", "site-settings");
+  cacheTag("vehicles", "tours", "transfers", "hotel-addons", "site-settings");
   cacheLife("minutes");
 
-  const [vehicles, tours, transfers, settings] = await Promise.all([
+  const [vehicles, tours, transfers, hotels, settings] = await Promise.all([
     listVehicles({ sort: "featured" }),
     listTours(),
     listTransferCatalog(),
+    listActiveHotelAddons(),
     getSiteSettings(),
   ]);
 
@@ -63,6 +65,12 @@ async function getCachedWizardCatalog() {
       name: a.name,
       airportCode: a.airportCode,
     })),
+    hotels: hotels.map((h) => ({
+      id: h.id,
+      areaSlugs: transfers.areas.filter((a) => h.zoneIds.includes(a.id)).map((a) => a.slug),
+      roomTypes: h.roomTypes,
+      extras: h.extras,
+    })),
     holdMinutes: settings.holdMinutes,
     freeCancellationHours: settings.freeCancellationHours,
   };
@@ -100,6 +108,7 @@ async function BookingWizardLoader({ searchParams }: { searchParams: SearchParam
       tours={catalog.tours}
       airports={catalog.airports}
       areas={catalog.areas}
+      hotels={catalog.hotels}
       holdMinutes={catalog.holdMinutes}
       freeCancellationHours={catalog.freeCancellationHours}
       prefill={prefill}

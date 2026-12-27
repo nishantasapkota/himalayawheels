@@ -5,7 +5,7 @@ import { useId, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatAud } from "@/lib/formatters";
+import { centsToAudInput, formatAud } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type { InquiryQuotation, InquiryQuotationItem } from "@/server/db/schema/inquiry";
 
@@ -33,10 +33,6 @@ let rowCounter = 0;
 function nextRowId(): string {
   rowCounter += 1;
   return `quote-item-row-${rowCounter}`;
-}
-
-function centsToAudInput(cents: number): string {
-  return (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
 }
 
 /**

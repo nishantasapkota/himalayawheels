@@ -52,6 +52,7 @@ export function VehicleCard({ vehicle }: { vehicle: VehicleRecord }) {
             </Link>
           </h3>
           <div className="shrink-0 text-right">
+            <p className="text-[11px] text-muted-foreground">Starting from</p>
             <p className="text-base font-semibold tabular-nums text-[#1f2b4d]">
               {formatAud(vehicle.dailyPriceCents)}
             </p>

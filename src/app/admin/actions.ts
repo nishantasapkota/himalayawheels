@@ -34,6 +34,16 @@ import {
   adminDeleteCarouselSlide,
   adminUpsertCarouselSlide,
 } from "@/server/services/carousel.service";
+import { adminSetCouponActive, adminUpsertCoupon } from "@/server/services/coupon.service";
+import {
+  adminDeleteHoliday,
+  adminSetHolidayActive,
+  adminUpsertHoliday,
+} from "@/server/services/holiday.service";
+import {
+  adminSetHotelAddonActive,
+  adminUpsertHotelAddon,
+} from "@/server/services/hotel-addon.service";
 import {
   adminResetSiteSection,
   adminSaveSiteSection,
@@ -45,16 +55,23 @@ import {
 } from "@/server/services/notification.service";
 import {
   adminCarouselSlideInputSchema,
+  adminCouponInputSchema,
   adminCreateBalanceLinkSchema,
   adminCreateDirectQuotationSchema,
   adminCreateQuotePaymentLinkSchema,
   adminDeleteCarouselSlideSchema,
+  adminDeleteHolidaySchema,
   adminFaqInputSchema,
   adminGuideInputSchema,
+  adminHolidayInputSchema,
+  adminHotelAddonInputSchema,
   adminInquiryNotesSchema,
   adminInquiryStatusSchema,
   adminPricingRuleInputSchema,
   adminRefundBookingSchema,
+  adminSetCouponActiveSchema,
+  adminSetHolidayActiveSchema,
+  adminSetHotelAddonActiveSchema,
   adminSiteSettingsSchema,
   adminTourInputSchema,
   adminTransferRateInputSchema,
@@ -150,7 +167,8 @@ export async function upsertVehicleAction(formData: FormData): Promise<ActionRes
       bags: formData.get("bags"),
       transmission: formData.get("transmission"),
       fuelType: formData.get("fuelType"),
-      dailyPriceCents: formData.get("dailyPriceCents"),
+      dailyPriceAud: formData.get("dailyPriceAud"),
+      holidayPriceAud: formData.get("holidayPriceAud"),
       imageUrl: formData.get("imageUrl") || undefined,
       featuresText: formData.get("featuresText") || undefined,
       allowSelfDrive: formData.get("allowSelfDrive") === "on",
@@ -192,7 +210,8 @@ export async function upsertTourAction(formData: FormData): Promise<ActionResult
       durationDays: formData.get("durationDays"),
       vehicleType: formData.get("vehicleType"),
       maxPassengers: formData.get("maxPassengers"),
-      basePriceCents: formData.get("basePriceCents"),
+      basePriceAud: formData.get("basePriceAud"),
+      holidayPriceAud: formData.get("holidayPriceAud"),
       imageUrl: formData.get("imageUrl") || undefined,
       tagsText: formData.get("tagsText") || undefined,
       addons,
@@ -283,6 +302,7 @@ export async function upsertTransferRateAction(formData: FormData): Promise<Acti
       destinationZoneId: formData.get("destinationZoneId"),
       vehicleCategory: formData.get("vehicleCategory"),
       priceAud: formData.get("priceAud"),
+      holidayPriceAud: formData.get("holidayPriceAud"),
       estimatedDurationMinutes: formData.get("estimatedDurationMinutes"),
       isActive: formData.get("isActive") === "on",
     });
@@ -326,7 +346,7 @@ export async function createPricingRuleAction(formData: FormData): Promise<Actio
       startsOn: formData.get("startsOn"),
       endsOn: formData.get("endsOn"),
       adjustmentType: formData.get("adjustmentType"),
-      adjustmentValue: formData.get("adjustmentValue"),
+      adjustmentAmount: formData.get("adjustmentAmount"),
       priority: formData.get("priority") || 10,
     });
     if (!parsed.success) {
@@ -346,6 +366,142 @@ export async function deletePricingRuleAction(ruleId: string): Promise<ActionRes
     const session = await requireRole("admin");
     await adminDeletePricingRule(session.user.id, ruleId);
     revalidatePath("/admin/pricing");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function saveCouponAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminCouponInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      code: formData.get("code"),
+      description: formData.get("description"),
+      discountType: formData.get("discountType"),
+      discountValue: formData.get("discountValue"),
+      startsOn: formData.get("startsOn"),
+      endsOn: formData.get("endsOn"),
+      minSpend: formData.get("minSpend"),
+      maxUses: formData.get("maxUses"),
+      appliesTo: formData.getAll("appliesTo"),
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid coupon." };
+    }
+
+    await adminUpsertCoupon(session.user.id, parsed.data);
+    revalidatePath("/admin/coupons");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function setCouponActiveAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminSetCouponActiveSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid coupon update." };
+
+    await adminSetCouponActive(session.user.id, parsed.data.couponId, parsed.data.isActive);
+    revalidatePath("/admin/coupons");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function saveHolidayAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminHolidayInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      name: formData.get("name"),
+      kind: formData.get("kind"),
+      startsOn: formData.get("startsOn"),
+      endsOn: formData.get("endsOn"),
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid dates." };
+    }
+
+    await adminUpsertHoliday(session.user.id, parsed.data);
+    revalidatePath("/admin/holidays");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function setHolidayActiveAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminSetHolidayActiveSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid holiday update." };
+
+    await adminSetHolidayActive(session.user.id, parsed.data.holidayId, parsed.data.isActive);
+    revalidatePath("/admin/holidays");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function deleteHolidayAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole("admin");
+    const parsed = adminDeleteHolidaySchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid holiday." };
+
+    await adminDeleteHoliday(session.user.id, parsed.data.holidayId);
+    revalidatePath("/admin/holidays");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+function parseJsonField(value: FormDataEntryValue | null): unknown {
+  try {
+    return JSON.parse(String(value));
+  } catch {
+    return undefined;
+  }
+}
+
+export async function saveHotelAddonAction(formData: FormData): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminHotelAddonInputSchema.safeParse({
+      id: formData.get("id") || undefined,
+      zoneIds: formData.getAll("zoneIds"),
+      roomTypes: parseJsonField(formData.get("roomTypesJson")),
+      extras: parseJsonField(formData.get("extrasJson")),
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid hotel add-on." };
+    }
+
+    await adminUpsertHotelAddon(session.user.id, parsed.data);
+    updateTag("hotel-addons");
+    revalidatePath("/admin/transfers");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: safeError(err) };
+  }
+}
+
+export async function setHotelAddonActiveAction(input: unknown): Promise<ActionResult> {
+  try {
+    const session = await requireRole(["staff", "admin"]);
+    const parsed = adminSetHotelAddonActiveSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Invalid hotel add-on update." };
+
+    await adminSetHotelAddonActive(session.user.id, parsed.data.hotelId, parsed.data.isActive);
+    updateTag("hotel-addons");
+    revalidatePath("/admin/transfers");
     return { ok: true };
   } catch (err) {
     return { ok: false, error: safeError(err) };

@@ -1,13 +1,16 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
+import { useForm } from "react-hook-form";
+import type { z } from "zod";
+import { FormInput } from "@/components/forms/form-input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
+import { resetPasswordFormSchema } from "@/lib/form-schemas";
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -15,33 +18,22 @@ function ResetPasswordForm() {
   const token = searchParams.get("token")?.trim() ?? "";
   const urlError = searchParams.get("error");
 
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<z.infer<typeof resetPasswordFormSchema>>({
+    resolver: zodResolver(resetPasswordFormSchema),
+    mode: "onTouched",
+    defaultValues: { newPassword: "", confirmPassword: "" },
+  });
   const [error, setError] = useState<string | null>(null);
   const [tokenInvalid, setTokenInvalid] = useState(Boolean(urlError) || !token);
-  const [loading, setLoading] = useState(false);
   const [completed, setCompleted] = useState(false);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const onSubmit = handleSubmit(async ({ newPassword }) => {
     setError(null);
 
-    if (newPassword.length < 12) {
-      setError("Password must be at least 12 characters long.");
-      return;
-    }
-
-    if (newPassword.length > 128) {
-      setError("Password must be 128 characters or fewer.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    setLoading(true);
     try {
       const { error: authError } = await authClient.resetPassword({
         newPassword,
@@ -65,10 +57,8 @@ function ResetPasswordForm() {
       router.replace("/sign-in?reset=1");
     } catch {
       setError("Unable to reset password right now. Please try again.");
-    } finally {
-      setLoading(false);
     }
-  }
+  });
 
   if (tokenInvalid) {
     return (
@@ -119,34 +109,26 @@ function ResetPasswordForm() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="reset-new-password">New password (min. 12 characters)</Label>
-            <Input
-              id="reset-new-password"
-              type="password"
-              required
-              minLength={12}
-              maxLength={128}
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
-          </div>
+        <form method="post" onSubmit={onSubmit} noValidate className="space-y-4">
+          <FormInput
+            id="reset-new-password"
+            label="New password (min. 12 characters)"
+            type="password"
+            required
+            autoComplete="new-password"
+            error={errors.newPassword?.message}
+            {...register("newPassword", { deps: ["confirmPassword"] })}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="reset-confirm-password">Confirm new password</Label>
-            <Input
-              id="reset-confirm-password"
-              type="password"
-              required
-              minLength={12}
-              maxLength={128}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="reset-confirm-password"
+            label="Confirm new password"
+            type="password"
+            required
+            autoComplete="new-password"
+            error={errors.confirmPassword?.message}
+            {...register("confirmPassword")}
+          />
 
           {error ? (
             <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -154,8 +136,8 @@ function ResetPasswordForm() {
             </p>
           ) : null}
 
-          <Button type="submit" className="w-full" disabled={loading}>
-            {loading ? "Updating password..." : "Reset password"}
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting ? "Updating password..." : "Reset password"}
           </Button>
         </form>
 

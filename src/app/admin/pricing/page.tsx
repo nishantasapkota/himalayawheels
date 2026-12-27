@@ -64,7 +64,7 @@ async function PricingAdminContent({ searchParams }: { searchParams: SearchParam
       <AdminPageHeader
         eyebrow="Catalog · Admin Only"
         title="Seasonal Pricing Rules"
-        description="The single highest-priority active rule matching Nepal travel dates applies (ties broken by most specific scope). For percent rules, enter basis points (1500 = +15%, -1000 = -10%)."
+        description="The single highest-priority active rule matching Nepal travel dates applies (ties broken by most specific scope). Enter percent rules as a percentage (15 = +15%, -10 = -10%) and fixed rules in AUD."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-black/[0.06] tabular-nums">
             <strong className="font-semibold text-foreground">{result.totalCount}</strong> rules
@@ -162,13 +162,14 @@ async function PricingAdminContent({ searchParams }: { searchParams: SearchParam
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="pr-val">Value</Label>
+                <Label htmlFor="pr-val">Value (% or AUD $)</Label>
                 <input
                   id="pr-val"
-                  name="adjustmentValue"
+                  name="adjustmentAmount"
                   type="number"
+                  step="0.01"
                   required
-                  placeholder="1500"
+                  placeholder="15"
                   className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
                 />
               </div>

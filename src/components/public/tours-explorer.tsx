@@ -269,7 +269,7 @@ export function ToursExplorer({ tours }: { tours: ExplorerTour[] }) {
                   <div className="mt-auto flex items-center justify-between border-t border-black/[0.07] pt-4 mt-5">
                     <div>
                       <p className="text-[11px] text-muted-foreground">
-                        {tour.requiresQuote ? "Indicative group" : "Private group"}
+                        {tour.requiresQuote ? "Indicative, starting from" : "Per group, starting from"}
                       </p>
                       <p className="text-base font-semibold tabular-nums text-[#0b1526]">
                         {formatAud(tour.basePriceCents)}

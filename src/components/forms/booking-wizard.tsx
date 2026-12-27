@@ -49,6 +49,12 @@ import {
   LocationSelect,
   NEPAL_LOCATION_PRESETS,
 } from "@/components/forms/location-select";
+import { HotelStayFields, type WizardHotel } from "@/components/forms/hotel-stay-fields";
+import { LiveInput } from "@/components/forms/live-input";
+import {
+  COUPON_NOT_APPLIED_MESSAGE,
+  CouponField,
+} from "@/components/public/coupon-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -67,9 +73,18 @@ import {
   type TransmissionPreference,
   type VehicleCategory,
 } from "@/lib/constants";
+import {
+  bookingFieldSchemas,
+  matchingEmailSchema,
+  passengersSchema,
+  requiredLocationSchema,
+  withFieldError,
+} from "@/lib/form-schemas";
 import { formatAud, formatDurationMinutes } from "@/lib/formatters";
+import { type HotelStay, resolveHotelStay } from "@/lib/hotel-addons";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
 import { cn } from "@/lib/utils";
+import { checkTransferCapacity, rentalCapacityMessage } from "@/lib/vehicle-capacity";
 
 export type WizardVehicle = {
   slug: string;
@@ -134,6 +149,8 @@ type SubmittedEnquiryState = {
 };
 
 const DRAFT_STORAGE_KEY = "hw-pending-booking-draft";
+/** Address on the transfer when the customer adds a hotel stay instead of giving their own. */
+const HOTEL_STAY_ADDRESS = "Hotel booked by Himalaya Wheels";
 
 type BookingDraft = {
   tab: WizardTab;
@@ -144,6 +161,7 @@ type BookingDraft = {
   customDestinationName: string;
   transferCategory: VehicleCategory;
   hotelAddress: string;
+  hotelStay: HotelStay | null;
   flightNumber: string;
   trackFlight: boolean;
   luggageCount: number;
@@ -164,6 +182,7 @@ type BookingDraft = {
   customerEmail: string;
   customerPhone: string;
   notes: string;
+  couponCode: string;
 };
 
 const SERVICE_OPTIONS: readonly {
@@ -415,6 +434,7 @@ type BookingWizardProps = {
   tours: WizardTour[];
   airports: WizardZone[];
   areas: WizardZone[];
+  hotels: WizardHotel[];
   holdMinutes: number;
   freeCancellationHours: number;
   prefill: WizardPrefill;
@@ -459,6 +479,7 @@ function BookingWizardForm({
   tours,
   airports,
   areas,
+  hotels,
   holdMinutes,
   freeCancellationHours,
   prefill,
@@ -509,6 +530,7 @@ function BookingWizardForm({
         : "sedan_suv"),
   );
   const [hotelAddress, setHotelAddress] = useState(d.hotelAddress ?? "");
+  const [hotelChoice, setHotelChoice] = useState<HotelStay | null>(d.hotelStay ?? null);
   const [flightNumber, setFlightNumber] = useState(d.flightNumber ?? "");
   const [trackFlight, setTrackFlight] = useState(
     typeof d.trackFlight === "boolean" ? d.trackFlight : true,
@@ -653,12 +675,26 @@ function BookingWizardForm({
   const [customerPhone, setCustomerPhone] = useState(d.customerPhone || "+61 ");
   const [notes, setNotes] = useState(d.notes ?? "");
   const [website, setWebsite] = useState(""); // Honeypot
+  // `couponInput` is the text in the box; `couponCode` is what the price is checked with.
+  const [couponInput, setCouponInput] = useState(d.couponCode ?? "");
+  const [couponCode, setCouponCode] = useState<string | null>(d.couponCode?.trim() || null);
   // Shown to a customer who just signed in and came back to their saved trip.
   const restoredNotice = Boolean(draft && currentUser);
 
   const isCustomAirport = airportSlug === CUSTOM_ADDRESS_OPTION || airports.length === 0;
   const isCustomDestination = destinationSlug === CUSTOM_ADDRESS_OPTION || areas.length === 0;
   const isCustomAirportRoute = isCustomAirport || isCustomDestination;
+
+  // Hotel rooms are offered on arrivals and round trips to an area that has them. The choice
+  // only counts while its rooms are on offer, so changing the route drops it from the price.
+  const areaHotel =
+    direction === "departure" || isCustomDestination
+      ? undefined
+      : hotels.find((h) => h.areaSlugs.includes(destinationSlug));
+  const hotelStay = resolveHotelStay(areaHotel, hotelChoice, passengers);
+  const hotelStayKey = hotelStay ? JSON.stringify(hotelStay) : null;
+  // With a room added, our team books the hotel, so the customer has no address to give yet.
+  const transferAddress = hotelStay ? HOTEL_STAY_ADDRESS : hotelAddress;
 
   const isCustomCityRoute = cityRouteSlug === CUSTOM_ADDRESS_OPTION;
   const activeCityRoute = useMemo(
@@ -709,6 +745,7 @@ function BookingWizardForm({
       customDestinationName,
       transferCategory,
       hotelAddress,
+      hotelStay,
       flightNumber,
       trackFlight,
       luggageCount,
@@ -729,6 +766,7 @@ function BookingWizardForm({
       customerEmail,
       customerPhone,
       notes,
+      couponCode: couponCode ?? couponInput,
     };
     try {
       sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
@@ -789,8 +827,30 @@ function BookingWizardForm({
     setCityDropoffLocation(nextRoute.to);
   }
 
+  // Does the group fit? A class that is too small is an error on the field; a group no single
+  // vehicle can take becomes an enquiry.
+  const isTransferTab = tab === "airport_transfer" || tab === "city_transfer";
+  const capacityIssue = isTransferTab
+    ? checkTransferCapacity(vehicles, {
+        category: tab === "airport_transfer" ? transferCategory : cityTransferCategory,
+        passengers,
+        bags: luggageCount,
+      })
+    : null;
+  const isOversizedGroup = capacityIssue?.kind === "oversized";
+  const capacityErrorFor = (field: "passengers" | "bags") =>
+    capacityIssue?.kind === "class" && capacityIssue.field === field
+      ? capacityIssue.message
+      : undefined;
+  const bagsError = capacityErrorFor("bags");
+  const passengersError =
+    tab === "rental"
+      ? (rentalCapacityMessage(vehicles, selectedRentalVehicle, passengers) ?? undefined)
+      : capacityErrorFor("passengers");
+
   // Determine whether the current selection skips price preview because it's inherently an enquiry
   const skipPricePreview =
+    isOversizedGroup ||
     tab === "custom" ||
     tab === "flight" ||
     (tab === "airport_transfer" && isCustomAirportRoute) ||
@@ -819,6 +879,7 @@ function BookingWizardForm({
         vehicleCategory: transferCategory,
         startDate,
         startTime,
+        hotelStay: hotelStayKey ? (JSON.parse(hotelStayKey) as HotelStay) : undefined,
       };
     }
     if (tab === "city_transfer") {
@@ -855,20 +916,22 @@ function BookingWizardForm({
     cityTransferCategory,
     tourSlug,
     selectedTourAddonsKey,
+    hotelStayKey,
     dateError,
   ]);
-  const previewKey = previewInput ? JSON.stringify(previewInput) : null;
+  const previewCouponCode = tab === "rental" ? null : couponCode;
+  const previewKey = previewInput ? JSON.stringify([previewInput, previewCouponCode]) : null;
 
   useEffect(() => {
     if (!previewInput || !previewKey) return;
     let cancelled = false;
-    void previewPriceAction(previewInput).then((result) => {
+    void previewPriceAction(previewInput, previewCouponCode ?? undefined).then((result) => {
       if (!cancelled) setFetchedPreview({ key: previewKey, result });
     });
     return () => {
       cancelled = true;
     };
-  }, [previewInput, previewKey]);
+  }, [previewInput, previewKey, previewCouponCode]);
 
   const preview: PricePreviewActionResult | null = skipPricePreview
     ? null
@@ -881,18 +944,27 @@ function BookingWizardForm({
   // Effective mode: does the current tab + selection go to Enquiry instead of Direct Pay?
   const serverRequiresEnquiry = Boolean(preview && !preview.ok && preview.requiresEnquiry);
   const airportIsEnquiry =
-    tab === "airport_transfer" && (isCustomAirportRoute || serverRequiresEnquiry);
+    tab === "airport_transfer" &&
+    (isCustomAirportRoute || isOversizedGroup || serverRequiresEnquiry);
   const cityIsEnquiry =
-    tab === "city_transfer" && (!cityHasPresetFixedRate || serverRequiresEnquiry);
+    tab === "city_transfer" &&
+    (!cityHasPresetFixedRate || isOversizedGroup || serverRequiresEnquiry);
 
   const isDirectPayMode =
     (tab === "airport_transfer" && !airportIsEnquiry) ||
     (tab === "city_transfer" && !cityIsEnquiry) ||
     tab === "tour";
 
+  const appliedCoupon = (preview?.ok && preview.coupon) || null;
+
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+
+    if (isDirectPayMode && couponInput.trim() && !appliedCoupon) {
+      setError(COUPON_NOT_APPLIED_MESSAGE);
+      return;
+    }
 
     if (dateError) {
       setError(dateError);
@@ -910,7 +982,7 @@ function BookingWizardForm({
           setError("Please enter the destination area.");
           return;
         }
-        if (!isValidAddress(hotelAddress)) {
+        if (!isValidAddress(transferAddress)) {
           setError("Please enter your hotel or street address.");
           return;
         }
@@ -925,7 +997,8 @@ function BookingWizardForm({
           tripType: direction,
           fromLocation,
           toLocation,
-          hotelAddress: hotelAddress.trim(),
+          hotelAddress: transferAddress.trim(),
+          hotelStay: hotelStay ?? undefined,
           vehicleCategory: transferCategory,
           startDate,
           startTime,
@@ -1153,7 +1226,8 @@ function BookingWizardForm({
               airportSlug,
               destinationSlug,
               vehicleCategory: transferCategory,
-              hotelAddress,
+              hotelAddress: transferAddress,
+              hotelStay: hotelStay ?? undefined,
               startDate,
               startTime,
               passengers,
@@ -1198,7 +1272,10 @@ function BookingWizardForm({
                 website,
               };
 
-      const res = await createCheckoutBookingAction(payload);
+      const res = await createCheckoutBookingAction({
+        ...payload,
+        couponCode: appliedCoupon?.code,
+      });
       if (!res.ok) {
         if ("requiresEnquiry" in res && res.requiresEnquiry) {
           if (previewKey) {
@@ -1210,6 +1287,9 @@ function BookingWizardForm({
           setError(null);
           return;
         }
+        // Show the price without the refused coupon. The code stays in the box, so the
+        // customer has to clear it before paying full price.
+        if ("couponRejected" in res && res.couponRejected) setCouponCode(null);
         setError(res.error);
         return;
       }
@@ -1305,12 +1385,13 @@ function BookingWizardForm({
         <option value={CUSTOM_ADDRESS_OPTION}>Other — Enter custom airport</option>
       </StyledSelect>
       {isCustomAirport ? (
-        <div className="pt-1">
+        <div className="space-y-1.5 pt-1">
           <Label htmlFor="tr-airport-custom" className="sr-only">
             Custom airport name
           </Label>
-          <Input
+          <LiveInput
             id="tr-airport-custom"
+            schema={requiredLocationSchema}
             type="text"
             required={tab === "airport_transfer"}
             minLength={2}
@@ -1347,12 +1428,13 @@ function BookingWizardForm({
         <option value={CUSTOM_ADDRESS_OPTION}>Other — Enter custom area</option>
       </StyledSelect>
       {isCustomDestination ? (
-        <div className="pt-1">
+        <div className="space-y-1.5 pt-1">
           <Label htmlFor="tr-destination-custom" className="sr-only">
             Custom destination area
           </Label>
-          <Input
+          <LiveInput
             id="tr-destination-custom"
+            schema={requiredLocationSchema}
             type="text"
             required={tab === "airport_transfer"}
             minLength={2}
@@ -1366,6 +1448,37 @@ function BookingWizardForm({
       ) : null}
     </div>
   );
+
+  // Sits beside the bag count where there is one: the two decide which vehicle fits.
+  const maxPassengers = tab === "tour" ? Math.min(activeTour?.maxPassengers ?? 40, 40) : 60;
+  const passengersBlock = (
+    <div className="space-y-1.5">
+      <Label htmlFor="cust-passengers" className="text-[13px] font-medium text-foreground/90">
+        Passengers
+      </Label>
+      <LiveInput
+        id="cust-passengers"
+        schema={withFieldError(passengersSchema(maxPassengers), passengersError)}
+        error={passengersError}
+        type="number"
+        min={1}
+        max={maxPassengers}
+        required
+        value={passengers}
+        onChange={(e) => setPassengers(Number(e.target.value))}
+        className="h-11 rounded-xl tabular-nums"
+      />
+    </div>
+  );
+
+  const oversizedNotice = isOversizedGroup ? (
+    <p
+      role="status"
+      className="rounded-xl bg-secondary/70 px-3 py-2 text-xs text-foreground sm:col-span-2"
+    >
+      {capacityIssue.message}
+    </p>
+  ) : null;
 
   const submitButtonLabel = isPending
     ? "Processing..."
@@ -1390,7 +1503,7 @@ function BookingWizardForm({
 
   return (
     <div className="grid gap-8 lg:grid-cols-12">
-      <div className="lg:col-span-8">
+      <div className="min-w-0 lg:col-span-8">
         <Tabs
           value={tab}
           onValueChange={(v) => {
@@ -1509,14 +1622,24 @@ function BookingWizardForm({
                             ? "Hotel or exact street address"
                             : "Drop-off hotel or exact street address"}
                       </Label>
-                      <Input
-                        id="tr-hotel"
-                        required={tab === "airport_transfer"}
-                        placeholder="e.g. Hotel Yak & Yeti, Durbar Marg"
-                        value={hotelAddress}
-                        onChange={(e) => setHotelAddress(e.target.value)}
-                        className="h-11 rounded-xl"
-                      />
+                      {hotelStay ? (
+                        <Input
+                          id="tr-hotel"
+                          readOnly
+                          value={HOTEL_STAY_ADDRESS}
+                          className="h-11 rounded-xl bg-secondary/50"
+                        />
+                      ) : (
+                        <LiveInput
+                          id="tr-hotel"
+                          schema={requiredLocationSchema}
+                          required={tab === "airport_transfer"}
+                          placeholder="e.g. Hotel Yak & Yeti, Durbar Marg"
+                          value={hotelAddress}
+                          onChange={(e) => setHotelAddress(e.target.value)}
+                          className="h-11 rounded-xl"
+                        />
+                      )}
                     </div>
 
                     <div className="space-y-1.5 sm:col-span-2">
@@ -1587,7 +1710,31 @@ function BookingWizardForm({
                       </p>
                     ) : null}
 
+                    {passengersBlock}
+
                     <div className="space-y-1.5">
+                      <Label
+                        htmlFor="tr-luggage"
+                        className="text-[13px] font-medium text-foreground/90"
+                      >
+                        Large bags
+                      </Label>
+                      <LiveInput
+                        id="tr-luggage"
+                        schema={withFieldError(bookingFieldSchemas.luggageCount, bagsError)}
+                        error={bagsError}
+                        type="number"
+                        min={0}
+                        max={40}
+                        value={luggageCount}
+                        onChange={(e) => setLuggageCount(Number(e.target.value))}
+                        className="h-11 rounded-xl tabular-nums"
+                      />
+                    </div>
+
+                    {oversizedNotice}
+
+                    <div className="space-y-1.5 sm:col-span-2">
                       <Label
                         htmlFor="tr-flight"
                         className="text-[13px] font-medium text-foreground/90"
@@ -1603,24 +1750,6 @@ function BookingWizardForm({
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label
-                        htmlFor="tr-luggage"
-                        className="text-[13px] font-medium text-foreground/90"
-                      >
-                        Large bags
-                      </Label>
-                      <Input
-                        id="tr-luggage"
-                        type="number"
-                        min={0}
-                        max={40}
-                        value={luggageCount}
-                        onChange={(e) => setLuggageCount(Number(e.target.value))}
-                        className="h-11 rounded-xl tabular-nums"
-                      />
-                    </div>
-
                     <label className="flex items-center gap-2.5 rounded-xl bg-secondary/50 px-3.5 py-2.5 text-sm text-foreground sm:col-span-2 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1633,6 +1762,14 @@ function BookingWizardForm({
                   </div>
                 </CardContent>
               </Card>
+              {areaHotel ? (
+                <HotelStayFields
+                  hotel={areaHotel}
+                  passengers={passengers}
+                  value={hotelStay}
+                  onChange={setHotelChoice}
+                />
+              ) : null}
             </TabsContent>
 
             {/* 2. CITY TRANSFER: One-Way (Fixed Price) or Round-Trip (Enquiry) + Custom From/To */}
@@ -1826,6 +1963,8 @@ function BookingWizardForm({
                       </p>
                     ) : null}
 
+                    {passengersBlock}
+
                     <div className="space-y-1.5">
                       <Label
                         htmlFor="city-luggage"
@@ -1833,8 +1972,10 @@ function BookingWizardForm({
                       >
                         Large bags
                       </Label>
-                      <Input
+                      <LiveInput
                         id="city-luggage"
+                        schema={withFieldError(bookingFieldSchemas.luggageCount, bagsError)}
+                        error={bagsError}
                         type="number"
                         min={0}
                         max={40}
@@ -1843,6 +1984,8 @@ function BookingWizardForm({
                         className="h-11 rounded-xl tabular-nums"
                       />
                     </div>
+
+                    {oversizedNotice}
                   </div>
                 </CardContent>
               </Card>
@@ -1934,6 +2077,8 @@ function BookingWizardForm({
                     ) : null}
                   </div>
 
+                  {passengersBlock}
+
                   <LocationSelect
                     id="tour-pickup"
                     label="Pick-up hotel / address"
@@ -1943,6 +2088,7 @@ function BookingWizardForm({
                     required={tab === "tour"}
                     placeholder="e.g. Hotel Shanker, Lazimpat, Kathmandu"
                     customInputLabel="Custom tour pick-up address"
+                    className="sm:col-span-2"
                   />
                 </CardContent>
               </Card>
@@ -2102,6 +2248,8 @@ function BookingWizardForm({
                     </p>
                   ) : null}
 
+                  {passengersBlock}
+
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="rental-area"
@@ -2121,7 +2269,7 @@ function BookingWizardForm({
                     </StyledSelect>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="rental-transmission"
                       className="text-[13px] font-medium text-foreground/90"
@@ -2281,8 +2429,9 @@ function BookingWizardForm({
                       >
                         Adults
                       </Label>
-                      <Input
+                      <LiveInput
                         id="wiz-fl-adults"
+                        schema={bookingFieldSchemas.adults}
                         type="number"
                         min={1}
                         max={20}
@@ -2298,8 +2447,9 @@ function BookingWizardForm({
                       >
                         Children (2–11)
                       </Label>
-                      <Input
+                      <LiveInput
                         id="wiz-fl-children"
+                        schema={bookingFieldSchemas.children}
                         type="number"
                         min={0}
                         max={20}
@@ -2315,8 +2465,9 @@ function BookingWizardForm({
                       >
                         Infants (&lt;2)
                       </Label>
-                      <Input
+                      <LiveInput
                         id="wiz-fl-infants"
+                        schema={bookingFieldSchemas.infants}
                         type="number"
                         min={0}
                         max={10}
@@ -2393,8 +2544,9 @@ function BookingWizardForm({
                     >
                       Approximate days
                     </Label>
-                    <Input
+                    <LiveInput
                       id="custom-days"
+                      schema={bookingFieldSchemas.tripDays}
                       type="number"
                       min={1}
                       max={60}
@@ -2404,7 +2556,10 @@ function BookingWizardForm({
                       className="h-11 rounded-xl tabular-nums"
                     />
                   </div>
-                  <div className="space-y-1.5">
+
+                  {passengersBlock}
+
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="custom-date"
                       className="text-[13px] font-medium text-foreground/90"
@@ -2529,33 +2684,13 @@ function BookingWizardForm({
                   </div>
                 </div>
 
-                {tab !== "flight" ? (
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="cust-passengers"
-                      className="text-[13px] font-medium text-foreground/90"
-                    >
-                      Passengers
-                    </Label>
-                    <Input
-                      id="cust-passengers"
-                      type="number"
-                      min={1}
-                      max={60}
-                      required
-                      value={passengers}
-                      onChange={(e) => setPassengers(Number(e.target.value))}
-                      className="h-11 rounded-xl tabular-nums"
-                    />
-                  </div>
-                ) : null}
-
                 <div className="space-y-1.5">
                   <Label htmlFor="cust-name" className="text-[13px] font-medium text-foreground/90">
                     Full name
                   </Label>
-                  <Input
+                  <LiveInput
                     id="cust-name"
+                    schema={bookingFieldSchemas.customerName}
                     required
                     placeholder="Alex Sharma"
                     value={customerName}
@@ -2571,8 +2706,9 @@ function BookingWizardForm({
                   >
                     Email address
                   </Label>
-                  <Input
+                  <LiveInput
                     id="cust-email"
+                    schema={bookingFieldSchemas.customerEmail}
                     type="email"
                     required
                     placeholder="alex@example.com"
@@ -2590,24 +2726,17 @@ function BookingWizardForm({
                     >
                       Confirm email address
                     </Label>
-                    <Input
+                    <LiveInput
                       id="cust-email-confirm"
+                      schema={matchingEmailSchema(customerEmail)}
                       type="email"
                       required
                       autoComplete="off"
                       placeholder="Type your email again"
                       value={confirmEmail}
                       onChange={(e) => setConfirmEmail(e.target.value)}
-                      aria-invalid={
-                        confirmEmail.length > 0 &&
-                        confirmEmail.trim().toLowerCase() !== customerEmail.trim().toLowerCase()
-                      }
                       className="h-11 rounded-xl"
                     />
-                    {confirmEmail.length > 0 &&
-                    confirmEmail.trim().toLowerCase() !== customerEmail.trim().toLowerCase() ? (
-                      <p className="text-xs text-destructive">The email addresses don&apos;t match.</p>
-                    ) : null}
                   </div>
                 ) : null}
 
@@ -2618,8 +2747,9 @@ function BookingWizardForm({
                   >
                     Phone / WhatsApp
                   </Label>
-                  <Input
+                  <LiveInput
                     id="cust-phone"
+                    schema={bookingFieldSchemas.customerPhone}
                     type="tel"
                     required
                     placeholder="+61 400 000 000"
@@ -2773,7 +2903,7 @@ function BookingWizardForm({
       </div>
 
       {/* Translucent sticky summary sidebar */}
-      <aside className="lg:col-span-4">
+      <aside className="min-w-0 lg:col-span-4">
         <Card className="sticky top-24 rounded-2xl border-border/80 bg-card/90 shadow-sm backdrop-blur-xl">
           <CardContent className="space-y-4 p-6">
             <div className="flex items-center justify-between gap-2">
@@ -2825,6 +2955,8 @@ function BookingWizardForm({
                     Custom trips and permit-restricted routes are quoted individually in AUD after
                     we review your itinerary and custom addresses.
                   </p>
+                ) : isOversizedGroup ? (
+                  <p>{capacityIssue.message}</p>
                 ) : tab === "city_transfer" && cityTripType === "round_trip" ? (
                   <p>
                     Round-trip city transfers are quoted individually based on your return schedule
@@ -2851,9 +2983,10 @@ function BookingWizardForm({
                 {preview.snapshot.lines.map((line, i) => (
                   <div key={i} className="flex justify-between gap-3">
                     <span className="text-muted-foreground">
-                      {line.label} × {line.quantity}
+                      {line.label}
+                      {line.quantity > 1 ? ` × ${line.quantity}` : ""}
                     </span>
-                    <span className="font-medium text-foreground tabular-nums">
+                    <span className="shrink-0 font-medium text-foreground tabular-nums">
                       {formatAud(line.totalCents)}
                     </span>
                   </div>
@@ -2901,6 +3034,29 @@ function BookingWizardForm({
                 <p className="pt-1 text-xs text-muted-foreground">Checking AUD rate...</p>
               </div>
             )}
+
+            {isDirectPayMode ? (
+              <CouponField
+                value={couponInput}
+                onValueChange={(value) => {
+                  setCouponInput(value);
+                  // Editing the text drops the last checked code, and its error with it.
+                  setCouponCode(null);
+                }}
+                applied={appliedCoupon}
+                error={(preview?.ok && preview.couponError) || null}
+                isChecking={Boolean(couponCode) && isPreviewLoading}
+                disabled={isPending}
+                onApply={() => {
+                  setError(null);
+                  setCouponCode(couponInput.trim());
+                }}
+                onRemove={() => {
+                  setCouponInput("");
+                  setCouponCode(null);
+                }}
+              />
+            ) : null}
 
             <Separator />
 
@@ -2987,6 +3143,7 @@ function PhotoOptionBody({ option, title }: { option: PhotoSelectOption; title: 
 function PhotoOptionPrice({ option }: { option: PhotoSelectOption }) {
   return (
     <span className="shrink-0 text-right text-sm font-semibold text-foreground tabular-nums">
+      <span className="block text-[11px] font-normal text-muted-foreground">Starting from</span>
       {option.price}
       <span className="block text-[11px] font-normal text-muted-foreground">
         {option.priceNote}

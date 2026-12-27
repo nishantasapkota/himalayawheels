@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { user } from "./auth";
 import { tour, vehicle } from "./catalog";
+import { coupon } from "./coupon";
 import { inquiry } from "./inquiry";
 import { audOnly, createdAt, currencyColumn, updatedAt } from "./_shared";
 import {
@@ -93,6 +94,11 @@ export const booking = pgTable(
     currency: currencyColumn(),
     pricingSnapshot: jsonb("pricing_snapshot").$type<PricingSnapshot>().notNull(),
 
+    /** Coupon applied at checkout. `total_cents` is already reduced by `discount_cents`. */
+    couponId: uuid("coupon_id").references(() => coupon.id, { onDelete: "restrict" }),
+    couponCode: text("coupon_code"),
+    discountCents: integer("discount_cents").notNull().default(0),
+
     /** When an unpaid (pending_payment) checkout expires. */
     expiresAt: ts("expires_at"),
     stripeCheckoutSessionId: text("stripe_checkout_session_id"),
@@ -132,6 +138,10 @@ export const booking = pgTable(
     // Lets the checkout-expiry job find unpaid bookings to expire without scanning the table.
     index("booking_pending_expiry_idx").on(t.expiresAt).where(sql`${t.status} = 'pending_payment'`),
 
+    // Coupon uses are counted from bookings (migration 0013).
+    index("booking_coupon_idx").on(t.couponId).where(sql`${t.couponId} IS NOT NULL`),
+
+    check("booking_discount_non_negative", sql`${t.discountCents} >= 0`),
     check("booking_reference_format", sql`${t.reference} ~ '^HW-[0-9A-HJKMNP-TV-Z]{8}$'`),
     check("booking_time_order", sql`${t.endAt} > ${t.startAt}`),
     check("booking_passengers_positive", sql`${t.passengers} >= 1`),

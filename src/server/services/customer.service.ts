@@ -6,6 +6,7 @@ import { env } from "@/config/env";
 import { formatAud, formatNepalDateTime } from "@/lib/formatters";
 import { parseNepalDateTime } from "@/lib/nepal-time";
 import { db, schema } from "@/server/db";
+import type { InquiryQuotation, PricingSnapshot } from "@/server/db/schema";
 import { getEmailProvider } from "@/server/integrations/email";
 import { escapeHtml } from "@/server/integrations/email/escape";
 import { getStripeGateway } from "@/server/integrations/stripe";
@@ -25,9 +26,15 @@ import {
   closeCheckoutSession,
   closeOpenPaymentRequests,
   releaseExcessHolds,
+  releaseOwnCouponHolds,
   verifyAccessTokenHash,
   verifyGuestQuoteToken,
 } from "@/server/services/booking.service";
+import {
+  previewCoupon,
+  reserveCoupon,
+  type AppliedCoupon,
+} from "@/server/services/coupon.service";
 import { sendBookingLinkEmail } from "@/server/services/email.service";
 import { getSiteSettings } from "@/server/services/cms.service";
 import { createAdminNotification } from "@/server/services/notification.service";
@@ -463,6 +470,84 @@ async function isLiveQuotationCurrent(
   return !isQuoteBookingSuperseded(quoteSnapshot, fresh);
 }
 
+function buildQuotationSnapshot(quote: InquiryQuotation): PricingSnapshot {
+  return {
+    version: 1,
+    currency: "AUD",
+    lines: buildQuotationPricingLines(quote),
+    adjustments: [],
+    totalCents: quote.amountCents,
+    depositCents: 0,
+    computedAt: new Date().toISOString(),
+    quotedAt: quote.quotedAt,
+  };
+}
+
+/** Quotations are always paid in full, so there is no deposit to work out. */
+const QUOTATION_PAYMENT_TERMS = { paymentMode: "full", depositPercent: 0 } as const;
+
+/**
+ * Checks a coupon against a quotation for display. The caller proves access with either the
+ * emailed guest link token or the signed-in email.
+ */
+export async function previewQuotationCoupon(params: {
+  inquiryId: string;
+  couponCode: string;
+  guestToken?: string;
+  userId: string | null;
+  userEmail: string | null;
+  browserHoldIds: readonly string[];
+}): Promise<
+  | { ok: true; coupon: AppliedCoupon; totalCents: number }
+  | { ok: false; error: string }
+> {
+  const unavailable = {
+    ok: false as const,
+    error: "This quotation is not available. Please refresh the page.",
+  };
+  if (!UUID_REGEX.test(params.inquiryId)) return unavailable;
+  const [inq] = await db
+    .select({
+      email: schema.inquiry.email,
+      status: schema.inquiry.status,
+      quotation: schema.inquiry.quotation,
+    })
+    .from(schema.inquiry)
+    .where(eq(schema.inquiry.id, params.inquiryId))
+    .limit(1);
+  const email = inq?.email.trim().toLowerCase();
+  const hasAccess = params.guestToken
+    ? verifyGuestQuoteToken(params.inquiryId, params.guestToken)
+    : Boolean(email && params.userEmail?.trim().toLowerCase() === email);
+  if (!inq || !email || !hasAccess || inq.status !== "quoted" || !inq.quotation) {
+    return unavailable;
+  }
+
+  // Checkout closes every earlier unpaid checkout for this quotation, whoever started it.
+  const earlier = await db
+    .select({ id: schema.booking.id })
+    .from(schema.booking)
+    .where(
+      and(
+        eq(schema.booking.inquiryId, params.inquiryId),
+        eq(schema.booking.status, "pending_payment"),
+      ),
+    );
+
+  const result = await previewCoupon({
+    code: params.couponCode,
+    target: "quotation",
+    snapshot: buildQuotationSnapshot(inq.quotation),
+    ...QUOTATION_PAYMENT_TERMS,
+    email,
+    userId: params.userId,
+    browserHoldIds: [...params.browserHoldIds, ...earlier.map((b) => b.id)],
+  });
+  return result.ok
+    ? { ok: true, coupon: result.coupon, totalCents: result.snapshot.totalCents }
+    : result;
+}
+
 export async function createCheckoutFromInquiryQuotation(params: {
   inquiryId: string;
   /** Null when a guest pays through the emailed quotation link. */
@@ -475,10 +560,11 @@ export async function createCheckoutFromInquiryQuotation(params: {
   cancelUrl?: string;
   /** Holds this browser started (hold cookie); only these, or the account's, may be released. */
   browserHoldIds?: readonly string[];
+  couponCode?: string;
 }): Promise<
   /** `bookingId` is for the server action's hold cookie; actions do not return it. */
   | { ok: true; checkoutUrl: string; reference: string; bookingId: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; couponRejected?: boolean }
 > {
   if (!UUID_REGEX.test(params.inquiryId)) {
     return { ok: false, error: "Invalid inquiry ID." };
@@ -637,10 +723,15 @@ export async function createCheckoutFromInquiryQuotation(params: {
       );
   }
 
-  await releaseExcessHolds(emailLower, {
+  const holdOwner = {
     userId: params.userId,
     browserHoldIds: params.browserHoldIds ?? [],
-  });
+  };
+  await releaseExcessHolds(emailLower, holdOwner);
+  const couponCode = params.couponCode?.trim() || null;
+  if (couponCode) {
+    await releaseOwnCouponHolds(emailLower, couponCode, holdOwner);
+  }
 
   const settings = await getSiteSettings();
   const bookingId = crypto.randomUUID();
@@ -654,11 +745,30 @@ export async function createCheckoutFromInquiryQuotation(params: {
     pricingSnapshot: { quotedAt: quote.quotedAt },
   };
 
-  let inserted = false;
+  let pricingSnapshot = buildQuotationSnapshot(quote);
+  let inserted: { ok: true } | { ok: false; error: string; couponRejected?: boolean };
   try {
     inserted = await db.transaction(async (tx) => {
       if (!(await isLiveQuotationCurrent(tx, inq.id, quoteSnapshot))) {
-        return false;
+        return {
+          ok: false as const,
+          error:
+            "This quotation was just updated. Please refresh the page to review the latest quote.",
+        };
+      }
+
+      let couponFields: Partial<typeof schema.booking.$inferInsert> = {};
+      if (couponCode) {
+        const coupon = await reserveCoupon(tx, {
+          code: couponCode,
+          email: emailLower,
+          target: "quotation",
+          snapshot: pricingSnapshot,
+          ...QUOTATION_PAYMENT_TERMS,
+        });
+        if (!coupon.ok) return { ...coupon, couponRejected: true };
+        couponFields = coupon.booking;
+        pricingSnapshot = coupon.snapshot;
       }
 
       await tx.insert(schema.booking).values({
@@ -680,22 +790,14 @@ export async function createCheckoutFromInquiryQuotation(params: {
           : inq.message,
         status: "pending_payment",
         paymentMode: "full",
-        totalCents: quote.amountCents,
+        ...couponFields,
+        totalCents: pricingSnapshot.totalCents,
         depositCents: 0,
-        pricingSnapshot: {
-          version: 1,
-          currency: "AUD",
-          lines: buildQuotationPricingLines(quote),
-          adjustments: [],
-          totalCents: quote.amountCents,
-          depositCents: 0,
-          computedAt: new Date().toISOString(),
-          quotedAt: quote.quotedAt,
-        },
+        pricingSnapshot,
         expiresAt,
         accessTokenHash,
       });
-      return true;
+      return { ok: true as const };
     });
   } catch (err) {
     if (isPgUniqueViolation(err)) {
@@ -708,13 +810,7 @@ export async function createCheckoutFromInquiryQuotation(params: {
     throw err;
   }
 
-  if (!inserted) {
-    return {
-      ok: false,
-      error:
-        "This quotation was just updated. Please refresh the page to review the latest quote.",
-    };
-  }
+  if (!inserted.ok) return inserted;
 
   const baseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   let createdSessionId: string | null = null;
@@ -726,7 +822,7 @@ export async function createCheckoutFromInquiryQuotation(params: {
       customerEmail: emailLower,
       lineItemName: quote.summaryLabel,
       lineItemDescription: `Quotation ${reference}`,
-      amountCents: quote.amountCents,
+      amountCents: pricingSnapshot.totalCents,
       expiresAt,
       successUrl: buildCheckoutSuccessUrl(reference),
       cancelUrl:
@@ -857,9 +953,10 @@ export async function createCheckoutFromGuestQuotation(params: {
   userId?: string | null;
   userEmail?: string | null;
   browserHoldIds?: readonly string[];
+  couponCode?: string;
 }): Promise<
   | { ok: true; checkoutUrl: string; reference: string; bookingId: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; couponRejected?: boolean }
 > {
   if (
     !UUID_REGEX.test(params.inquiryId) ||
@@ -892,6 +989,7 @@ export async function createCheckoutFromGuestQuotation(params: {
     customerPhone: params.customerPhone,
     cancelUrl: buildGuestQuoteUrl(params.inquiryId),
     browserHoldIds: params.browserHoldIds,
+    couponCode: params.couponCode,
   });
 }
 

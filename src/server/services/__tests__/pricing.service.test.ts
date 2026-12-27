@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseNepalDateTime } from "@/lib/nepal-time";
+import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
 import {
   calculateCityTransferPrice,
   calculateRentalPrice,
   calculateTourPrice,
+  getTourEndAt,
   calculateTransferPrice,
   computeRentalDays,
   selectBestPricingRule,
@@ -182,6 +183,26 @@ describe("pricing.service", () => {
     expect(snapshot.adjustments).toEqual([
       { ruleId: "r-tour", label: "Peak Season Surcharge", amountCents: 15000 },
     ]);
+  });
+
+  it("counts the start date as day 1 of a tour", () => {
+    const end = (date: string, time: string, days: number) =>
+      getTourEndAt(parseNepalDateTime(date, time), days);
+
+    expect(end("2026-12-30", "09:00", 5)).toEqual(parseNepalDateTime("2027-01-03", "17:00"));
+    expect(end("2026-12-30", "09:00", 1)).toEqual(parseNepalDateTime("2026-12-30", "17:00"));
+    // Early and late Nepal times fall on a different UTC date.
+    expect(end("2026-12-30", "00:30", 5)).toEqual(parseNepalDateTime("2027-01-03", "17:00"));
+    expect(end("2026-12-30", "23:30", 5)).toEqual(parseNepalDateTime("2027-01-03", "17:00"));
+  });
+
+  it("keeps a late one-day tour ending after it starts, on the same day", () => {
+    for (const time of ["17:00", "20:00", "23:59"]) {
+      const startAt = parseNepalDateTime("2026-12-30", time);
+      const endAt = getTourEndAt(startAt, 1);
+      expect(endAt.getTime()).toBeGreaterThan(startAt.getTime());
+      expect(toNepalDateString(endAt)).toBe("2026-12-30");
+    }
   });
 
   it("includes selected tour add-ons in line items, total, and deposit", () => {

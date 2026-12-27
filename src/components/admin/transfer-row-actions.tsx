@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { VEHICLE_CATEGORIES, VEHICLE_CATEGORY_LABELS, type VehicleCategory } from "@/lib/constants";
-import { formatAud, formatDurationMinutes } from "@/lib/formatters";
+import { centsToAudInput, formatAud, formatDurationMinutes } from "@/lib/formatters";
 
 export type AdminTransferZoneItem = {
   id: string;
@@ -30,6 +30,7 @@ export type AdminTransferRateItem = {
   destinationLabel: string;
   vehicleCategory: VehicleCategory;
   priceCents: number;
+  holidayPriceCents: number | null;
   estimatedDurationMinutes: number;
   isActive: boolean;
 };
@@ -88,6 +89,11 @@ export function TransferRateRowActions({
               <dt className="text-muted-foreground">One-Way Fixed Rate</dt>
               <dd className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
                 {formatAud(rate.priceCents)}
+                {rate.holidayPriceCents !== null ? (
+                  <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+                    Holiday {formatAud(rate.holidayPriceCents)}
+                  </p>
+                ) : null}
               </dd>
             </div>
             <div>
@@ -179,6 +185,19 @@ export function TransferRateRowActions({
                 step="0.01"
                 required
                 defaultValue={(rate.priceCents / 100).toFixed(rate.priceCents % 100 === 0 ? 0 : 2)}
+                className="tabular-nums"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`er-holiday-price-${rate.id}`}>Holiday price (AUD $, optional)</Label>
+              <Input
+                id={`er-holiday-price-${rate.id}`}
+                name="holidayPriceAud"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Same as normal"
+                defaultValue={rate.holidayPriceCents === null ? undefined : centsToAudInput(rate.holidayPriceCents)}
                 className="tabular-nums"
               />
             </div>
