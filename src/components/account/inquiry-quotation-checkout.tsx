@@ -2,8 +2,15 @@
 
 import { Lock } from "lucide-react";
 import { useState, useTransition } from "react";
-import { checkoutGuestQuotationAction } from "@/app/(public)/quote/actions";
+import {
+  checkoutGuestQuotationAction,
+  previewQuotationCouponAction,
+} from "@/app/(public)/quote/actions";
 import { checkoutInquiryQuotationAction } from "@/app/account/actions";
+import {
+  COUPON_NOT_APPLIED_MESSAGE,
+  CouponField,
+} from "@/components/public/coupon-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,6 +32,32 @@ export function InquiryQuotationCheckout({
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
+  const [isCheckingCoupon, startCouponCheck] = useTransition();
+  const [couponInput, setCouponInput] = useState("");
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [applied, setApplied] = useState<{
+    code: string;
+    discountCents: number;
+    totalCents: number;
+  } | null>(null);
+  const payCents = applied?.totalCents ?? amountCents;
+
+  function applyCoupon() {
+    setError(null);
+    setCouponError(null);
+    startCouponCheck(async () => {
+      const res = await previewQuotationCouponAction({
+        inquiryId,
+        token: guestToken,
+        couponCode: couponInput.trim(),
+      });
+      if (!res.ok) {
+        setCouponError(res.error);
+        return;
+      }
+      setApplied({ ...res.coupon, totalCents: res.totalCents });
+    });
+  }
 
   function handleCheckout() {
     setError(null);
@@ -33,11 +66,23 @@ export function InquiryQuotationCheckout({
       setError("Please enter a phone or WhatsApp number so our driver can reach you.");
       return;
     }
+    if (couponInput.trim() && !applied) {
+      setError(COUPON_NOT_APPLIED_MESSAGE);
+      return;
+    }
+    const couponCode = applied?.code;
     startTransition(async () => {
       const res = guestToken
-        ? await checkoutGuestQuotationAction({ inquiryId, token: guestToken, customerPhone })
-        : await checkoutInquiryQuotationAction({ inquiryId, customerPhone });
+        ? await checkoutGuestQuotationAction({
+            inquiryId,
+            token: guestToken,
+            customerPhone,
+            couponCode,
+          })
+        : await checkoutInquiryQuotationAction({ inquiryId, customerPhone, couponCode });
       if (!res.ok) {
+        // The code stays in the box, so the customer has to clear it before paying full price.
+        if (res.couponRejected) setApplied(null);
         setError(res.error);
         return;
       }
@@ -66,6 +111,36 @@ export function InquiryQuotationCheckout({
         </div>
       ) : null}
 
+      <CouponField
+        value={couponInput}
+        onValueChange={(value) => {
+          setCouponInput(value);
+          setCouponError(null);
+        }}
+        applied={applied}
+        error={couponError}
+        isChecking={isCheckingCoupon}
+        disabled={isPending}
+        onApply={applyCoupon}
+        onRemove={() => {
+          setApplied(null);
+          setCouponInput("");
+        }}
+      />
+
+      {applied ? (
+        <dl className="space-y-1.5 text-sm tabular-nums">
+          <div className="flex justify-between gap-3 text-muted-foreground">
+            <dt>Quoted price</dt>
+            <dd>{formatAud(amountCents)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 font-semibold text-foreground">
+            <dt>You pay</dt>
+            <dd>{formatAud(payCents)}</dd>
+          </div>
+        </dl>
+      ) : null}
+
       {error ? (
         <div
           role="alert"
@@ -78,7 +153,7 @@ export function InquiryQuotationCheckout({
       <Button
         type="button"
         size="lg"
-        disabled={isPending}
+        disabled={isPending || isCheckingCoupon}
         onClick={handleCheckout}
         className="h-12 w-full rounded-xl bg-[#3d8fce] text-[15px] font-semibold hover:bg-[#337db8]"
       >
@@ -86,8 +161,8 @@ export function InquiryQuotationCheckout({
         {isPending
           ? "Opening Stripe Checkout..."
           : guestToken
-            ? `Pay as guest — ${formatAud(amountCents)}`
-            : `Proceed to Checkout — ${formatAud(amountCents)}`}
+            ? `Pay as guest — ${formatAud(payCents)}`
+            : `Proceed to Checkout — ${formatAud(payCents)}`}
       </Button>
       <p className="text-center text-xs text-muted-foreground">
         {guestToken

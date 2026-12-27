@@ -11,10 +11,13 @@ import {
   type TransferDirection,
   type VehicleCategory,
 } from "@/lib/constants";
+import { findHoliday, holidayPriceLabel, type HolidayPeriod } from "@/lib/holidays";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
 import { db, schema } from "@/server/db";
 import type { PricingSnapshot, TourAddon } from "@/server/db/schema";
 import { getSiteSettings, type SiteSettingsPublic } from "@/server/services/cms.service";
+import { listActiveHolidaysBetween } from "@/server/services/holiday.service";
+import { quoteHotelStay } from "@/server/services/hotel-addon.service";
 import type { PricePreviewInput } from "@/server/validators/booking";
 
 export class NoFixedRateError extends Error {
@@ -130,7 +133,24 @@ export function computeDepositCents(
   return Math.max(1, Math.round((totalCents * depositPercent) / 100));
 }
 
-export function calculateRentalPrice(params: {
+type HolidayPricing = {
+  /** Price on holiday dates. Null or missing means the normal price always applies. */
+  holidayPriceCents?: number | null;
+  holidays?: readonly HolidayPeriod[];
+};
+
+/** The price for one Nepal date, and what to add to its label when it is a holiday price. */
+function priceForDate(
+  normalCents: number,
+  { holidayPriceCents, holidays = [] }: HolidayPricing,
+  dateNepal: string,
+): { unitCents: number; labelSuffix: string } {
+  const holiday = holidayPriceCents == null ? null : findHoliday(holidays, dateNepal);
+  if (holidayPriceCents == null || !holiday) return { unitCents: normalCents, labelSuffix: "" };
+  return { unitCents: holidayPriceCents, labelSuffix: `, ${holidayPriceLabel(holiday)}` };
+}
+
+export function calculateRentalPrice(params: HolidayPricing & {
   vehicleName: string;
   vehicleId: string;
   vehicleCategory: VehicleCategory;
@@ -146,16 +166,21 @@ export function calculateRentalPrice(params: {
   now?: Date;
 }): PricingSnapshot {
   const days = computeRentalDays(params.startAt, params.endAt);
-  const baseTotal = params.dailyPriceCents * days;
   const driverSuffix = params.driverOption === "self_drive" ? "self-drive" : "driver included";
-  const lines: PricingSnapshot["lines"] = [
-    {
-      label: `${params.vehicleName} (${driverSuffix})`,
-      quantity: days,
-      unitCents: params.dailyPriceCents,
-      totalCents: baseTotal,
-    },
-  ];
+
+  // Each 24-hour block is priced by the Nepal date it starts on. Equal days share a line.
+  const linesByLabel = new Map<string, PricingSnapshot["lines"][number]>();
+  for (let day = 0; day < days; day++) {
+    const dateNepal = toNepalDateString(new Date(params.startAt.getTime() + day * MS_PER_DAY));
+    const { unitCents, labelSuffix } = priceForDate(params.dailyPriceCents, params, dateNepal);
+    const label = `${params.vehicleName} (${driverSuffix})${labelSuffix}`;
+    const line = linesByLabel.get(label) ?? { label, quantity: 0, unitCents, totalCents: 0 };
+    line.quantity += 1;
+    line.totalCents += unitCents;
+    linesByLabel.set(label, line);
+  }
+  const lines = [...linesByLabel.values()];
+  const baseTotal = lines.reduce((sum, line) => sum + line.totalCents, 0);
 
   const adjustments: PricingSnapshot["adjustments"] = [];
   let runningTotal = baseTotal;
@@ -197,12 +222,14 @@ export function calculateRentalPrice(params: {
   };
 }
 
-export function calculateTransferPrice(params: {
+export function calculateTransferPrice(params: HolidayPricing & {
   routeLabel: string;
   vehicleCategory: VehicleCategory;
   oneWayPriceCents: number;
   direction: TransferDirection;
   roundTripDiscountPercent: number;
+  /** Priced hotel stay. Added after the transfer's own discounts and pricing rules. */
+  hotelLines?: PricingSnapshot["lines"];
   startAt: Date;
   paymentMode: PaymentMode;
   depositPercent: number;
@@ -210,13 +237,16 @@ export function calculateTransferPrice(params: {
   now?: Date;
 }): PricingSnapshot {
   const legs = params.direction === "round_trip" ? 2 : 1;
-  const baseTotal = params.oneWayPriceCents * legs;
+  const dateNepal = toNepalDateString(params.startAt);
+  // Only the outbound date is known, so it prices both legs of a round trip.
+  const { unitCents, labelSuffix } = priceForDate(params.oneWayPriceCents, params, dateNepal);
+  const baseTotal = unitCents * legs;
 
   const lines: PricingSnapshot["lines"] = [
     {
-      label: params.routeLabel,
+      label: `${params.routeLabel}${labelSuffix}`,
       quantity: legs,
-      unitCents: params.oneWayPriceCents,
+      unitCents,
       totalCents: baseTotal,
     },
   ];
@@ -234,7 +264,6 @@ export function calculateTransferPrice(params: {
     runningTotal = Math.max(0, runningTotal + discount);
   }
 
-  const dateNepal = toNepalDateString(params.startAt);
   const rule = selectBestPricingRule(params.rules, {
     serviceType: "airport_transfer",
     vehicleCategory: params.vehicleCategory,
@@ -246,6 +275,11 @@ export function calculateTransferPrice(params: {
     const adj = computeRuleAdjustmentCents(runningTotal, rule);
     adjustments.push({ ruleId: rule.id, label: rule.name, amountCents: adj });
     runningTotal = Math.max(0, runningTotal + adj);
+  }
+
+  for (const line of params.hotelLines ?? []) {
+    lines.push(line);
+    runningTotal += line.totalCents;
   }
 
   const depositCents = computeDepositCents(runningTotal, params.paymentMode, params.depositPercent);
@@ -310,7 +344,18 @@ export function calculateCityTransferPrice(params: {
   };
 }
 
-export function calculateTourPrice(params: {
+/**
+ * When a tour ends. The start date is day 1, so a 5-day tour from 30 December ends on 3 January,
+ * at 17:00 Nepal time like quotations. A one-day tour starting later than that runs to midnight.
+ */
+export function getTourEndAt(startAt: Date, durationDays: number): Date {
+  const lastDay = toNepalDateString(new Date(startAt.getTime() + (durationDays - 1) * MS_PER_DAY));
+  const endAt = parseNepalDateTime(lastDay, "17:00");
+  if (endAt.getTime() > startAt.getTime()) return endAt;
+  return new Date(parseNepalDateTime(lastDay, "23:59").getTime() + 59_000);
+}
+
+export function calculateTourPrice(params: HolidayPricing & {
   tourId: string;
   tourTitle: string;
   vehicleCategory: VehicleCategory;
@@ -323,13 +368,15 @@ export function calculateTourPrice(params: {
   rules: readonly PricingRuleCandidate[];
   now?: Date;
 }): PricingSnapshot {
-  const endAt = new Date(params.startAt.getTime() + params.durationDays * MS_PER_DAY);
+  const endAt = getTourEndAt(params.startAt, params.durationDays);
+  const startDateNepal = toNepalDateString(params.startAt);
+  const { unitCents, labelSuffix } = priceForDate(params.basePriceCents, params, startDateNepal);
   const lines: PricingSnapshot["lines"] = [
     {
-      label: `${params.tourTitle} (${params.durationDays} days, private group)`,
+      label: `${params.tourTitle} (${params.durationDays} days, private group)${labelSuffix}`,
       quantity: 1,
-      unitCents: params.basePriceCents,
-      totalCents: params.basePriceCents,
+      unitCents,
+      totalCents: unitCents,
     },
   ];
 
@@ -345,13 +392,13 @@ export function calculateTourPrice(params: {
   }
 
   const adjustments: PricingSnapshot["adjustments"] = [];
-  let runningTotal = params.basePriceCents;
+  let runningTotal = unitCents;
 
   const rule = selectBestPricingRule(params.rules, {
     serviceType: "tour",
     vehicleCategory: params.vehicleCategory,
     tourId: params.tourId,
-    startDateNepal: toNepalDateString(params.startAt),
+    startDateNepal,
     endDateNepal: toNepalDateString(endAt),
   });
 
@@ -388,7 +435,8 @@ export type QuotedBookingResult = {
   resolvedVehicleId: string | null;
   resolvedTourId: string | null;
   resolvedAirportCode: string | null;
-  maxPassengers: number;
+  /** Null for transfers: their limit depends on the active vehicles, checked when booking. */
+  maxPassengers: number | null;
 };
 
 function nepalDateOrNull(date: Date): string | null {
@@ -424,9 +472,10 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
     const startAt = parseNepalDateTime(input.startDate, input.startTime);
     const endAt = parseNepalDateTime(input.endDate, input.endTime);
 
-    const [settings, rules, [vehicle]] = await Promise.all([
+    const [settings, rules, holidays, [vehicle]] = await Promise.all([
       getSiteSettings(),
       loadActivePricingRules(nepalDateOrNull(startAt), nepalDateOrNull(endAt)),
+      listActiveHolidaysBetween(toNepalDateString(startAt), toNepalDateString(endAt)),
       db
         .select()
         .from(schema.vehicle)
@@ -446,6 +495,8 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       vehicleId: vehicle.id,
       vehicleCategory: vehicle.category,
       dailyPriceCents: vehicle.dailyPriceCents,
+      holidayPriceCents: vehicle.holidayPriceCents,
+      holidays,
       startAt,
       endAt,
       drivingArea: input.drivingArea,
@@ -467,7 +518,7 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       startAt,
       endAt,
       lineItemName: `${vehicle.name} — Nepal Vehicle Hire`,
-      lineItemDescription: `${snapshot.lines[0].quantity} day(s) ${
+      lineItemDescription: `${computeRentalDays(startAt, endAt)} day(s) ${
         input.driverOption === "self_drive" ? "self-drive" : "with driver"
       } (${input.drivingArea.replace("_", " ")})`,
       resolvedVehicleId: vehicle.id,
@@ -483,9 +534,10 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
 
     // Airport and destination zones are fetched together; the rate is only looked up once
     // both are known to be active, so error precedence matches the earlier sequential code.
-    const [settings, rules, zones] = await Promise.all([
+    const [settings, rules, holidays, zones] = await Promise.all([
       getSiteSettings(),
       loadActivePricingRules(transferDateNepal, transferDateNepal),
+      listActiveHolidaysBetween(toNepalDateString(startAt), toNepalDateString(startAt)),
       db
         .select()
         .from(schema.transferZone)
@@ -523,6 +575,8 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       );
     }
 
+    const hotel = input.hotelStay ? await quoteHotelStay(input.hotelStay, destination.id) : null;
+
     // Block the vehicle for the configured transfer window (default 3 hours).
     const endAt = new Date(startAt.getTime() + 180 * 60 * 1000);
 
@@ -543,8 +597,11 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       routeLabel,
       vehicleCategory: input.vehicleCategory,
       oneWayPriceCents: rate.priceCents,
+      holidayPriceCents: rate.holidayPriceCents,
+      holidays,
       direction: input.transferDirection,
       roundTripDiscountPercent: settings.roundTripDiscountPercent,
+      hotelLines: hotel?.lines,
       startAt,
       paymentMode: settings.paymentMode,
       depositPercent: settings.depositPercent,
@@ -562,11 +619,13 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       startAt,
       endAt,
       lineItemName: `Airport Transfer: ${routeArrow}`,
-      lineItemDescription: `Private ${input.vehicleCategory.replace("_", " ")} transfer with driver`,
+      lineItemDescription: `Private ${input.vehicleCategory.replace("_", " ")} transfer with driver${
+        hotel ? ` · Hotel stay: ${hotel.summary}` : ""
+      }`,
       resolvedVehicleId: null,
       resolvedTourId: null,
       resolvedAirportCode: airport.airportCode,
-      maxPassengers: 26,
+      maxPassengers: null,
     };
   }
 
@@ -619,15 +678,16 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
       resolvedVehicleId: null,
       resolvedTourId: null,
       resolvedAirportCode: null,
-      maxPassengers: 26,
+      maxPassengers: null,
     };
   }
 
   // Tour. The end date depends on the tour's duration, so rules are bounded below only.
   const startAt = parseNepalDateTime(input.startDate, input.startTime);
-  const [settings, rules, [tour]] = await Promise.all([
+  const [settings, rules, holidays, [tour]] = await Promise.all([
     getSiteSettings(),
     loadActivePricingRules(nepalDateOrNull(startAt), null),
+    listActiveHolidaysBetween(toNepalDateString(startAt), toNepalDateString(startAt)),
     db
       .select()
       .from(schema.tour)
@@ -642,7 +702,7 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
     throw new Error("This tour requires permit verification—please use the Custom Quote tab.");
   }
 
-  const endAt = new Date(startAt.getTime() + tour.durationDays * MS_PER_DAY);
+  const endAt = getTourEndAt(startAt, tour.durationDays);
 
   // Authoritatively resolve selected add-ons from the database catalog using O(1) Map lookup.
   const catalogAddons = tour.addons ?? [];
@@ -668,6 +728,8 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
     vehicleCategory: tour.vehicleType,
     durationDays: tour.durationDays,
     basePriceCents: tour.basePriceCents,
+    holidayPriceCents: tour.holidayPriceCents,
+    holidays,
     selectedAddons: resolvedAddons,
     startAt,
     paymentMode: settings.paymentMode,

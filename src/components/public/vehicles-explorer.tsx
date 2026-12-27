@@ -481,6 +481,7 @@ export function VehiclesExplorer({
                       </Link>
                     </h2>
                     <div className="shrink-0 text-right">
+                      <p className="text-[11px] text-[#475569]">Starting from</p>
                       <p className="text-base font-semibold tabular-nums text-[#0b1526]">
                         {formatAud(vehicle.dailyPriceCents)}
                       </p>

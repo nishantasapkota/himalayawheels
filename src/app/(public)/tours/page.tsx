@@ -166,7 +166,7 @@ export default async function ToursPage() {
               <div className="flex flex-wrap items-baseline justify-between gap-4 border-y border-black/[0.08] py-4">
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                    {featured.requiresQuote ? "Indicative group rate" : "Private group total"}
+                    {featured.requiresQuote ? "Indicative, starting from" : "Per group, starting from"}
                   </p>
                   <p className="mt-0.5 font-display text-3xl font-normal tabular-nums text-[#0b1526]">
                     {formatAud(featured.basePriceCents)}

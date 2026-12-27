@@ -327,7 +327,7 @@ export default async function HomePage() {
       title: media.title,
       region: TOUR_REGIONS[tour.slug] ?? "Himalayan Overland, Nepal",
       durationLabel: `${tour.durationDays} days · up to ${tour.maxPassengers} guests`,
-      priceLabel: formatAud(tour.basePriceCents),
+      priceLabel: `From ${formatAud(tour.basePriceCents)}`,
       summary: media.summary,
       img: media.src,
       alt: media.alt,
@@ -369,7 +369,7 @@ export default async function HomePage() {
       destinationName: rate.destinationName,
       vehicleLabel: VEHICLE_CATEGORY_LABELS[rate.vehicleCategory],
       durationLabel: `about ${formatDurationMinutes(rate.estimatedDurationMinutes)}`,
-      priceLabel: formatAud(rate.priceCents),
+      priceLabel: `From ${formatAud(rate.priceCents)}`,
       bookHref: `/book?service=airport_transfer&direction=arrival&airport=${rate.airportSlug}&destination=${rate.destinationSlug}&category=${rate.vehicleCategory}`,
       img: media.img,
       alt: media.alt,
@@ -688,7 +688,7 @@ export default async function HomePage() {
                       </div>
                       <div className="tile__head">
                         <h3>{media.title}</h3>
-                        <span className="tile__price">{formatAud(tour.basePriceCents)}</span>
+                        <span className="tile__price">From {formatAud(tour.basePriceCents)}</span>
                       </div>
                       <p className="tile__facts">
                         {tour.durationDays} days · up to {tour.maxPassengers} guests ·{" "}

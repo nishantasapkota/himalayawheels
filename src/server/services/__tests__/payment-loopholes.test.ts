@@ -238,6 +238,23 @@ describe("isQuoteBookingSuperseded (re-quoted or withdrawn inquiry)", () => {
     quotedAt: "2026-12-01T00:00:00.000Z",
   };
 
+  it("accepts a coupon booking when total plus discount matches the live quotation", () => {
+    const booking = {
+      totalCents: 18_000,
+      discountCents: 2_000,
+      pricingSnapshot: { quotedAt: quoteV1.quotedAt },
+    };
+    const inquiry = { status: "quoted", quotation: { ...quoteV1, amountCents: 20_000 } };
+    expect(isQuoteBookingSuperseded(booking, inquiry)).toBe(false);
+    // The same discount against a different quoted price is still caught.
+    expect(
+      isQuoteBookingSuperseded(booking, {
+        ...inquiry,
+        quotation: { ...quoteV1, amountCents: 25_000 },
+      }),
+    ).toBe(true);
+  });
+
   it("accepts a booking whose amount and quotedAt match the live quotation", () => {
     expect(
       isQuoteBookingSuperseded(

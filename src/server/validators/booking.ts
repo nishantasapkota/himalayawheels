@@ -9,6 +9,7 @@ import {
   VEHICLE_CATEGORIES,
 } from "@/lib/constants";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
+import { hotelStayField, validateHotelStay } from "@/server/validators/hotel-stay";
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -131,6 +132,9 @@ const contactFields = {
   website: z.string().max(0, "Invalid submission").optional(),
 };
 
+/** Optional discount code; checked again on the server when checkout starts. */
+export const couponCodeField = z.string().trim().max(40, "This coupon code isn't valid.").optional();
+
 export const rentalBookingInputSchema = z
   .object({
     serviceType: z.literal("rental"),
@@ -163,10 +167,13 @@ export const airportTransferBookingInputSchema = z
     luggageCount: z.coerce.number().int().min(0).max(40).default(2),
     flightNumber: z.string().trim().max(24).optional(),
     trackFlight: z.boolean().default(true),
+    hotelStay: hotelStayField,
+    couponCode: couponCodeField,
     ...contactFields,
   })
   .superRefine((data, ctx) => {
     validateStartDateBounds(data.startDate, data.startTime, ctx, true);
+    validateHotelStay({ ...data, direction: data.transferDirection }, ctx);
   });
 
 export const cityTransferBookingInputSchema = z
@@ -183,6 +190,7 @@ export const cityTransferBookingInputSchema = z
     startTime: timeField.default("09:00"),
     passengers: z.coerce.number().int().min(1).max(60),
     luggageCount: z.coerce.number().int().min(0).max(40).default(2),
+    couponCode: couponCodeField,
     ...contactFields,
   })
   .superRefine((data, ctx) => {
@@ -198,6 +206,7 @@ export const tourBookingInputSchema = z
     pickupLocation: locationField("Enter hotel or pickup address"),
     passengers: z.coerce.number().int().min(1).max(40),
     selectedAddons: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+    couponCode: couponCodeField,
     ...contactFields,
   })
   .superRefine((data, ctx) => {
@@ -275,9 +284,11 @@ export const pricePreviewInputSchema = z.discriminatedUnion("serviceType", [
       vehicleCategory: z.enum(VEHICLE_CATEGORIES),
       startDate: isoDateField,
       startTime: timeField.default("10:00"),
+      hotelStay: hotelStayField,
     })
     .superRefine((data, ctx) => {
       validateStartDateBounds(data.startDate, data.startTime, ctx, true);
+      validateHotelStay({ hotelStay: data.hotelStay, direction: data.transferDirection }, ctx);
     }),
   z
     .object({

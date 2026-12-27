@@ -7,6 +7,7 @@ import {
   VEHICLE_CATEGORIES,
 } from "@/lib/constants";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
+import { hotelStayField, validateHotelStay } from "@/server/validators/hotel-stay";
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -171,6 +172,7 @@ export const transferInquirySchema = z
     flightNumber: z.string().trim().max(24).optional(),
     trackFlight: z.boolean().optional(),
     reason: z.string().trim().max(120).optional(),
+    hotelStay: hotelStayField,
     customerName: z.string().trim().min(2, "Please enter your full name").max(120),
     customerEmail: z.email("Please enter a valid email address").max(180),
     customerPhone: z
@@ -182,6 +184,13 @@ export const transferInquirySchema = z
     website: z.string().max(0, "Invalid submission").optional(),
   })
   .superRefine((data, ctx) => {
+    validateHotelStay(
+      {
+        ...data,
+        direction: data.transferKind === "airport_transfer" ? data.tripType : data.transferKind,
+      },
+      ctx,
+    );
     const now = new Date();
     const todayNpt = toNepalDateString(now);
     const maxDateNpt = toNepalDateString(new Date(now.getTime() + MAX_ADVANCE_DAYS * DAY_MS));

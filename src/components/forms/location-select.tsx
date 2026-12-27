@@ -1,10 +1,11 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { useState } from "react";
-import { Input } from "@/components/ui/input";
+import { type Ref, useState } from "react";
+import { LiveInput } from "@/components/forms/live-input";
 import { Label } from "@/components/ui/label";
 import { CUSTOM_ADDRESS_OPTION } from "@/lib/constants";
+import { optionalLocationSchema, requiredLocationSchema } from "@/lib/form-schemas";
 
 export const NEPAL_LOCATION_PRESETS = [
   "Thamel, Kathmandu",
@@ -47,6 +48,9 @@ type LocationSelectProps = {
   customInputLabel?: string;
   allowEmptyLabel?: string;
   className?: string;
+  /** Error found by the parent form, shown under the custom address input. */
+  error?: string;
+  selectRef?: Ref<HTMLSelectElement>;
 };
 
 export function resolveLocationSelectState(params: {
@@ -106,6 +110,8 @@ export function LocationSelect({
   customInputLabel = "Custom address",
   allowEmptyLabel,
   className,
+  error,
+  selectRef,
 }: LocationSelectProps) {
   const noOptionsAvailable = options.length === 0;
 
@@ -147,6 +153,7 @@ export function LocationSelect({
       </Label>
       <div className="relative">
         <select
+          ref={selectRef}
           id={id}
           value={selectValue}
           onChange={(e) => handleSelectChange(e.target.value)}
@@ -167,12 +174,14 @@ export function LocationSelect({
       </div>
 
       {isCustomActive ? (
-        <div className="pt-1">
+        <div className="space-y-1.5 pt-1">
           <Label htmlFor={`${id}-custom`} className="sr-only">
             {customInputLabel}
           </Label>
-          <Input
+          <LiveInput
             id={`${id}-custom`}
+            schema={required ? requiredLocationSchema : optionalLocationSchema}
+            error={error}
             type="text"
             required={required}
             minLength={2}

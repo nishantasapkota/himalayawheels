@@ -381,7 +381,7 @@ describe("booking & inquiry rules", () => {
       bags: 3,
       transmission: "automatic" as const,
       fuelType: "petrol" as const,
-      dailyPriceCents: 11000,
+      dailyPriceAud: 110,
     };
     const defaultVeh = adminVehicleInputSchema.parse(baseVehicle);
     expect(defaultVeh.allowSelfDrive).toBe(false);

@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
 import { DRIVER_OPTION_LABELS, VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
+import { formatAud } from "@/lib/formatters";
 import { env } from "@/config/env";
 import { db, schema } from "@/server/db";
 import { getEmailProvider } from "@/server/integrations/email";
@@ -9,6 +10,7 @@ import {
   sendTransferInquiryNotifications,
   sendVehicleRentalInquiryNotifications,
 } from "@/server/services/email.service";
+import { quoteHotelStay } from "@/server/services/hotel-addon.service";
 import { createAdminNotification } from "@/server/services/notification.service";
 import {
   contactInquirySchema,
@@ -268,6 +270,19 @@ export async function createTransferInquiry(
     return { ok: false, error: "Unable to submit enquiry." };
   }
 
+  let hotelSummary: string | null = null;
+  if (input.hotelStay) {
+    try {
+      const hotel = await quoteHotelStay(input.hotelStay);
+      hotelSummary = `Hotel Stay Requested: ${hotel.summary} (listed price ${formatAud(hotel.totalCents)})`;
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not add the hotel stay.",
+      };
+    }
+  }
+
   const serviceLabel =
     input.transferKind === "airport_transfer" ? "Airport Transfer" : "City Transfer";
   const tripLabel = TRANSFER_TRIP_LABELS[input.tripType];
@@ -278,6 +293,7 @@ export async function createTransferInquiry(
     `Service: ${serviceLabel} (${tripLabel})`,
     `Route: ${routeSummary}`,
     input.hotelAddress ? `Hotel / Street Address: ${input.hotelAddress}` : null,
+    hotelSummary,
     `Vehicle Class: ${vehicleLabel}`,
     `Travel Date: ${input.startDate} at ${input.startTime} (Nepal Time)`,
     input.returnDate

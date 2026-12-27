@@ -189,7 +189,8 @@ export function BookingDetailButton({ booking }: { booking: AdminBookingDetailIt
               {booking.pricingSnapshot.lines.map((line, idx) => (
                 <div key={idx} className="flex justify-between gap-3">
                   <span className="text-muted-foreground">
-                    {line.label} × {line.quantity}
+                    {line.label}
+                    {line.quantity > 1 ? ` × ${line.quantity}` : ""}
                   </span>
                   <span className="font-medium text-foreground tabular-nums">
                     {formatAud(line.totalCents)}

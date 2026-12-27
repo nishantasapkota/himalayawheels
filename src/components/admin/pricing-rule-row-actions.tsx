@@ -19,7 +19,7 @@ import {
   type ServiceType,
   type VehicleCategory,
 } from "@/lib/constants";
-import { formatAud } from "@/lib/formatters";
+import { centsToAudInput, formatAud } from "@/lib/formatters";
 
 export type AdminPricingRuleItem = {
   id: string;
@@ -211,13 +211,14 @@ export function PricingRuleRowActions({ rule }: { rule: AdminPricingRuleItem }) 
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`ep-val-${rule.id}`}>Value (bps or AUD cents)</Label>
+              <Label htmlFor={`ep-val-${rule.id}`}>Value (% or AUD $)</Label>
               <Input
                 id={`ep-val-${rule.id}`}
-                name="adjustmentValue"
+                name="adjustmentAmount"
                 type="number"
+                step="0.01"
                 required
-                defaultValue={rule.adjustmentValue}
+                defaultValue={centsToAudInput(rule.adjustmentValue)}
                 className="tabular-nums"
               />
             </div>

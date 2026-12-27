@@ -1,5 +1,6 @@
 "use server";
 
+import { INVALID_COUPON_MESSAGE } from "@/lib/coupons";
 import { getSession, staffEnquiryBlockedError } from "@/server/auth/session";
 import {
   readBrowserHoldIds,
@@ -15,6 +16,7 @@ import {
   createCustomQuoteInquiry,
   type CreateBookingResult,
 } from "@/server/services/booking.service";
+import { previewCoupon, type AppliedCoupon } from "@/server/services/coupon.service";
 import {
   createTransferInquiry,
   createVehicleRentalInquiry,
@@ -24,6 +26,7 @@ import {
   quoteBookingFromDb,
 } from "@/server/services/pricing.service";
 import {
+  couponCodeField,
   pricePreviewInputSchema,
   type CheckoutBookingInput,
   type CustomTripQuoteInput,
@@ -40,11 +43,16 @@ export type PricePreviewActionResult =
       snapshot: PricingSnapshot;
       amountDueNowCents: number;
       paymentMode: "full" | "deposit";
+      /** Set when the requested coupon applies; the prices above already include it. */
+      coupon?: AppliedCoupon;
+      /** Why the requested coupon doesn't apply; the prices above are without it. */
+      couponError?: string;
     }
   | { ok: false; error: string; requiresEnquiry?: boolean };
 
 export async function previewPriceAction(
   input: PricePreviewInput,
+  couponCode?: string,
 ): Promise<PricePreviewActionResult> {
   const parsed = pricePreviewInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -58,11 +66,44 @@ export async function previewPriceAction(
 
   try {
     const quoted = await quoteBookingFromDb(parsed.data);
-    return {
-      ok: true,
+    const price = {
+      ok: true as const,
       snapshot: quoted.snapshot,
       amountDueNowCents: quoted.amountDueNowCents,
       paymentMode: quoted.paymentMode,
+    };
+    // Rentals are priced as an estimate only; coupons apply when their quotation is paid.
+    if (!couponCode || parsed.data.serviceType === "rental") return price;
+
+    const parsedCode = couponCodeField.safeParse(couponCode);
+    if (!parsedCode.success || !parsedCode.data) {
+      return { ...price, couponError: INVALID_COUPON_MESSAGE };
+    }
+    // Stops codes being guessed in bulk. The price itself is still returned.
+    const rl = await enforceActionRateLimit("coupon_check", 60, 600);
+    if (!rl.allowed) {
+      return {
+        ...price,
+        couponError: "Too many coupon attempts. Please wait a few minutes and try again.",
+      };
+    }
+    const session = await getSession();
+    const applied = await previewCoupon({
+      code: parsedCode.data,
+      target: parsed.data.serviceType === "tour" ? "tour" : "transfer",
+      snapshot: quoted.snapshot,
+      paymentMode: quoted.paymentMode,
+      depositPercent: quoted.settings.depositPercent,
+      email: session?.user.email ?? null,
+      userId: session?.user.id ?? null,
+      browserHoldIds: await readBrowserHoldIds(),
+    });
+    if (!applied.ok) return { ...price, couponError: applied.error };
+    return {
+      ...price,
+      snapshot: applied.snapshot,
+      amountDueNowCents: applied.amountDueNowCents,
+      coupon: applied.coupon,
     };
   } catch (err) {
     if (err instanceof NoFixedRateError) {

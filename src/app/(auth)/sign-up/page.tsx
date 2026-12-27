@@ -1,14 +1,17 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import type { z } from "zod";
 import { ResendVerificationButton } from "@/components/auth/resend-verification-button";
+import { FormInput } from "@/components/forms/form-input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
+import { signUpFormSchema } from "@/lib/form-schemas";
 import { safeNextPath } from "@/lib/safe-redirect";
 
 function SignUpForm() {
@@ -19,30 +22,30 @@ function SignUpForm() {
     : "/sign-in";
   const callbackURL = requestedNext ?? "/account";
 
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const {
+    register,
+    control,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<z.infer<typeof signUpFormSchema>>({
+    resolver: zodResolver(signUpFormSchema),
+    mode: "onTouched",
+    defaultValues: { name: "", email: "", password: "" },
+  });
+  const email = useWatch({ control, name: "email" });
   const [error, setError] = useState<string | null>(null);
   const [deliveryFailed, setDeliveryFailed] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const onSubmit = handleSubmit(async (values) => {
     setError(null);
     setDeliveryFailed(false);
 
-    if (password.length < 12) {
-      setError("Password must be at least 12 characters long.");
-      return;
-    }
-
-    setLoading(true);
     try {
       const { error: authError } = await authClient.signUp.email({
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        password,
+        name: values.name,
+        email: values.email.toLowerCase(),
+        password: values.password,
         callbackURL,
       });
 
@@ -63,10 +66,8 @@ function SignUpForm() {
       setSubmitted(true);
     } catch {
       setError("Unable to create account right now. Please try again.");
-    } finally {
-      setLoading(false);
     }
-  }
+  });
 
   if (submitted) {
     return (
@@ -110,42 +111,35 @@ function SignUpForm() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="signup-name">Full name</Label>
-            <Input
-              id="signup-name"
-              required
-              autoComplete="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
+        <form method="post" onSubmit={onSubmit} noValidate className="space-y-4">
+          <FormInput
+            id="signup-name"
+            label="Full name"
+            required
+            autoComplete="name"
+            error={errors.name?.message}
+            {...register("name")}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="signup-email">Email</Label>
-            <Input
-              id="signup-email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="signup-email"
+            label="Email"
+            type="email"
+            required
+            autoComplete="email"
+            error={errors.email?.message}
+            {...register("email")}
+          />
 
-          <div className="space-y-1.5">
-            <Label htmlFor="signup-password">Password (min. 12 characters)</Label>
-            <Input
-              id="signup-password"
-              type="password"
-              required
-              minLength={12}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
+          <FormInput
+            id="signup-password"
+            label="Password (min. 12 characters)"
+            type="password"
+            required
+            autoComplete="new-password"
+            error={errors.password?.message}
+            {...register("password")}
+          />
 
           {error ? (
             <div role="alert" className="space-y-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -161,8 +155,8 @@ function SignUpForm() {
             </div>
           ) : null}
 
-          <Button type="submit" className="w-full" disabled={loading}>
-            {loading ? "Creating account..." : "Create account"}
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting ? "Creating account..." : "Create account"}
           </Button>
         </form>
 

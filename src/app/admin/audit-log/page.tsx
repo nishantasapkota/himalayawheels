@@ -16,6 +16,7 @@ import {
 import { AuditLogDetailButton } from "@/components/admin/detail-inspectors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { auditMetadataForDisplay } from "@/lib/audit-metadata";
 import { formatNepalDateTime } from "@/lib/formatters";
 import { requirePageRole } from "@/server/auth/session";
 import { listAuditLogsPaginated } from "@/server/services/audit.service";
@@ -34,6 +35,8 @@ const AUDIT_ENTITIES = [
   "transfer_zone",
   "transfer_rate",
   "pricing_rule",
+  "coupon",
+  "hotel_addon",
   "faq",
   "guide_post",
   "user",
@@ -144,7 +147,7 @@ async function AuditLogContent({ searchParams }: { searchParams: SearchParams })
                     {entry.entityId ? `:${entry.entityId.slice(0, 8)}` : ""}
                   </td>
                   <td className="max-w-xs truncate px-5 py-3.5 font-mono text-xs text-muted-foreground">
-                    {JSON.stringify(entry.metadata)}
+                    {JSON.stringify(auditMetadataForDisplay(entry.metadata ?? {}))}
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     <AuditLogDetailButton
@@ -153,7 +156,7 @@ async function AuditLogContent({ searchParams }: { searchParams: SearchParams })
                         action: entry.action,
                         entity: entry.entity,
                         entityId: entry.entityId,
-                        metadata: (entry.metadata ?? {}) as Record<string, unknown>,
+                        metadata: auditMetadataForDisplay(entry.metadata ?? {}),
                         createdAt: entry.createdAt.toISOString(),
                         actorName: entry.actor?.name ?? null,
                         actorEmail: entry.actor?.email ?? null,

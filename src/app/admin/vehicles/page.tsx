@@ -127,14 +127,27 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="v-price">Daily price (AUD cents)</Label>
+              <Label htmlFor="v-price">Daily price (AUD $)</Label>
               <input
                 id="v-price"
-                name="dailyPriceCents"
+                name="dailyPriceAud"
                 type="number"
                 min={0}
+                step="0.01"
                 required
-                placeholder="12500"
+                placeholder="125"
+                className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="v-holiday-price">Holiday price (AUD $, optional)</Label>
+              <input
+                id="v-holiday-price"
+                name="holidayPriceAud"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Same as normal"
                 className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
               />
             </div>
@@ -310,6 +323,11 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                   </td>
                   <td className="px-5 py-3.5 font-semibold text-foreground tabular-nums">
                     {formatAud(v.dailyPriceCents)}
+                    {v.holidayPriceCents !== null ? (
+                      <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+                        Holiday {formatAud(v.holidayPriceCents)}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-5 py-3.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -340,6 +358,7 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                         transmission: v.transmission,
                         fuelType: v.fuelType,
                         dailyPriceCents: v.dailyPriceCents,
+                        holidayPriceCents: v.holidayPriceCents,
                         imageUrl: v.images[0]?.url ?? null,
                         features: v.features,
                         allowSelfDrive: v.allowSelfDrive,

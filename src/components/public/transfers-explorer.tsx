@@ -307,7 +307,7 @@ export function TransferHeroCalculator({
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-white/12 pt-5">
         <div>
           <p className="text-[11px] uppercase tracking-[0.14em] text-white/55">
-            {direction === "round_trip" ? "Fixed round-trip fare" : "Fixed one-way fare"}
+            {direction === "round_trip" ? "Round trip, starting from" : "One way, starting from"}
           </p>
           <div className="mt-0.5 flex items-baseline gap-2">
             <span className="font-display text-3xl font-normal tabular-nums text-white">
@@ -553,7 +553,7 @@ export function TransfersExplorer({
 
                   <div className="shrink-0 text-right">
                     <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                      From
+                      Starting from
                     </p>
                     <p className="font-display text-xl font-normal tabular-nums text-[#0b1526]">
                       {formatAud(corridor.minPriceCents)}
@@ -733,6 +733,7 @@ export function TransfersExplorer({
                 <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/12 pt-5">
                   <div>
                     <p className="text-xs text-white/60">{active.note}</p>
+                    <p className="mt-2 text-xs text-white/60">Starting from</p>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="font-display text-3xl font-normal tabular-nums text-white">
                         {formatAud(pricing.totalCents)}

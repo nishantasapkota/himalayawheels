@@ -118,7 +118,10 @@ export function SiteFooter({
             <ul className="mt-4 space-y-3 text-sm text-[#ddd6cc]">
               <li className="flex items-start gap-2.5">
                 <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#9b948a]" aria-hidden="true" />
-                <a href={`mailto:${settings.contactEmail}`} className="transition-colors hover:text-white">
+                <a
+                  href={`mailto:${settings.contactEmail}`}
+                  className="min-w-0 break-words transition-colors hover:text-white"
+                >
                   {settings.contactEmail}
                 </a>
               </li>

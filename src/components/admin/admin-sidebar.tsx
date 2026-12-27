@@ -2,6 +2,7 @@
 
 import {
   Calendar,
+  CalendarHeart,
   Car,
   ClipboardList,
   Compass,
@@ -19,6 +20,7 @@ import {
   PlaneLanding,
   ReceiptText,
   Settings,
+  TicketPercent,
   UserCog,
   Users,
   X,
@@ -58,6 +60,12 @@ const NAV_GROUPS: readonly {
       { href: "/admin/quotations", label: "Quotations", icon: ReceiptText, adminOnly: false },
       { href: "/admin/bookings", label: "Bookings", icon: ClipboardList, adminOnly: false },
       { href: "/admin/calendar", label: "Calendar", icon: Calendar, adminOnly: false },
+      {
+        href: "/admin/holidays",
+        label: "Holidays & Seasons",
+        icon: CalendarHeart,
+        adminOnly: true,
+      },
     ],
   },
   {
@@ -88,6 +96,7 @@ const NAV_GROUPS: readonly {
       ...(PRICING_RULES_ENABLED
         ? [{ href: "/admin/pricing", label: "Pricing Rules", icon: Percent, adminOnly: true }]
         : []),
+      { href: "/admin/coupons", label: "Coupons", icon: TicketPercent, adminOnly: true },
       { href: "/admin/customers", label: "Users & Roles", icon: Users, adminOnly: true },
       { href: "/admin/settings", label: "Settings", icon: Settings, adminOnly: true },
       { href: "/admin/profile", label: "Profile & Security", icon: UserCog, adminOnly: true },

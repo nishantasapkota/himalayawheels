@@ -28,6 +28,11 @@ export function formatAud(cents: number, options?: { showCode?: boolean; alwaysS
   return showCode ? `AUD ${formatted}` : formatted;
 }
 
+/** Integer cents as the plain AUD number an input shows (e.g. 12500 -> "125", 6550 -> "65.50"). */
+export function centsToAudInput(cents: number): string {
+  return (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+}
+
 const nepalDateFormatter = new Intl.DateTimeFormat("en-AU", {
   timeZone: BUSINESS_TIME_ZONE,
   day: "numeric",

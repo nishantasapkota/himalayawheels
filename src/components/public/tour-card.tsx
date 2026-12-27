@@ -59,7 +59,7 @@ export function TourCard({ tour }: { tour: TourRecord }) {
         <div className="mt-auto flex items-end justify-between border-t border-border/80 pt-5">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
-              {tour.requiresQuote ? "Indicative group rate" : "Private group total"}
+              {tour.requiresQuote ? "Indicative, starting from" : "Per group, starting from"}
             </p>
             <p className="mt-0.5 text-lg font-semibold tabular-nums text-[#1f2b4d]">
               {formatAud(tour.basePriceCents)}

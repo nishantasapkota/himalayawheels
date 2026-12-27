@@ -8,6 +8,7 @@ import {
 } from "@/app/admin/actions";
 import { AdminActionForm } from "@/components/admin/admin-action-form";
 import { AdminPaginationBar } from "@/components/admin/admin-pagination-bar";
+import { HotelAddonSection } from "@/components/admin/hotel-addon-section";
 import {
   ADMIN_BUTTON_TACTILE_CLASS,
   ADMIN_INPUT_CLASS,
@@ -84,7 +85,7 @@ async function TransfersAdminContent({ searchParams }: { searchParams: SearchPar
       <AdminPageHeader
         eyebrow="Catalog"
         title="Airport Transfers"
-        description="Manage airports, destination areas, and fixed one-way AUD transfer rates. Unpriced routes automatically fall back to Enquiry."
+        description="Manage airports, destination areas, fixed one-way AUD transfer rates, and the hotel add-on. Unpriced routes automatically fall back to Enquiry."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-black/[0.06] tabular-nums">
             <span>
@@ -191,6 +192,18 @@ async function TransfersAdminContent({ searchParams }: { searchParams: SearchPar
                   />
                 </div>
                 <div className="space-y-1.5">
+                  <Label htmlFor="tr-holiday-price">Holiday price (AUD $, optional)</Label>
+                  <input
+                    id="tr-holiday-price"
+                    name="holidayPriceAud"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder="Same as normal"
+                    className={`${ADMIN_INPUT_CLASS} w-full tabular-nums`}
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <Label htmlFor="tr-dur">Est. Duration (minutes)</Label>
                   <input
                     id="tr-dur"
@@ -217,6 +230,8 @@ async function TransfersAdminContent({ searchParams }: { searchParams: SearchPar
         </AdminCollapsibleCreate>
         ) : null}
       </div>
+
+      <HotelAddonSection />
 
       {/* Fixed Rates Table */}
       <section className={ADMIN_TABLE_SURFACE_CLASS}>
@@ -295,6 +310,11 @@ async function TransfersAdminContent({ searchParams }: { searchParams: SearchPar
                     </td>
                     <td className="px-5 py-3.5 font-semibold text-foreground tabular-nums">
                       {formatAud(r.priceCents)}
+                      {r.holidayPriceCents !== null ? (
+                        <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+                          Holiday {formatAud(r.holidayPriceCents)}
+                        </p>
+                      ) : null}
                     </td>
                     <td className="px-5 py-3.5 text-muted-foreground">
                       ~{formatDurationMinutes(r.estimatedDurationMinutes)}
@@ -316,6 +336,7 @@ async function TransfersAdminContent({ searchParams }: { searchParams: SearchPar
                             destinationLabel,
                             vehicleCategory: r.vehicleCategory,
                             priceCents: r.priceCents,
+                            holidayPriceCents: r.holidayPriceCents,
                             estimatedDurationMinutes: r.estimatedDurationMinutes,
                             isActive: r.isActive,
                           }}

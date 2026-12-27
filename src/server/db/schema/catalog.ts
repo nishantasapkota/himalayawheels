@@ -32,6 +32,8 @@ export const vehicle = pgTable(
     fuelType: fuelTypeEnum("fuel_type").notNull(),
     /** Price per 24-hour rental block, driver included. */
     dailyPriceCents: integer("daily_price_cents").notNull(),
+    /** Daily price on dates in the `holiday` table. Null means the normal price. */
+    holidayPriceCents: integer("holiday_price_cents"),
     currency: currencyColumn(),
     images: jsonb("images").$type<StoredImage[]>().notNull().default([]),
     features: text("features").array().notNull().default(sql`'{}'::text[]`),
@@ -49,6 +51,7 @@ export const vehicle = pgTable(
     check("vehicle_seats_valid", sql`${t.seatsMin} >= 1 AND ${t.seatsMax} >= ${t.seatsMin}`),
     check("vehicle_bags_non_negative", sql`${t.bags} >= 0`),
     check("vehicle_price_non_negative", sql`${t.dailyPriceCents} >= 0`),
+    check("vehicle_holiday_price_non_negative", sql`${t.holidayPriceCents} >= 0`),
     check("vehicle_currency_aud", audOnly),
   ],
 );
@@ -81,6 +84,8 @@ export const tour = pgTable(
     maxPassengers: integer("max_passengers").notNull(),
     /** Flat price per booking (private vehicle/group), not per person. */
     basePriceCents: integer("base_price_cents").notNull(),
+    /** Flat price when the tour starts on a `holiday` date. Null means the normal price. */
+    holidayPriceCents: integer("holiday_price_cents"),
     currency: currencyColumn(),
     itinerary: jsonb("itinerary").$type<TourItineraryDay[]>().notNull().default([]),
     addons: jsonb("addons").$type<TourAddon[]>().notNull().default([]),
@@ -102,6 +107,7 @@ export const tour = pgTable(
     check("tour_duration_positive", sql`${t.durationDays} >= 1`),
     check("tour_max_passengers_positive", sql`${t.maxPassengers} >= 1`),
     check("tour_price_non_negative", sql`${t.basePriceCents} >= 0`),
+    check("tour_holiday_price_non_negative", sql`${t.holidayPriceCents} >= 0`),
     check("tour_currency_aud", audOnly),
   ],
 );

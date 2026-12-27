@@ -19,7 +19,7 @@ import {
   type Transmission,
   type VehicleCategory,
 } from "@/lib/constants";
-import { formatAud } from "@/lib/formatters";
+import { centsToAudInput, formatAud } from "@/lib/formatters";
 
 export type AdminVehicleItem = {
   id: string;
@@ -33,6 +33,7 @@ export type AdminVehicleItem = {
   transmission: Transmission;
   fuelType: FuelType;
   dailyPriceCents: number;
+  holidayPriceCents: number | null;
   imageUrl: string | null;
   features: string[];
   allowSelfDrive: boolean;
@@ -90,6 +91,9 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
             ) : null}
             <span className="ml-auto font-semibold text-foreground tabular-nums">
               {formatAud(vehicle.dailyPriceCents)} / day
+              {vehicle.holidayPriceCents !== null
+                ? `, holidays ${formatAud(vehicle.holidayPriceCents)}`
+                : ""}
             </span>
           </div>
 
@@ -196,14 +200,28 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`ev-price-${vehicle.id}`}>Daily price (AUD cents)</Label>
+              <Label htmlFor={`ev-price-${vehicle.id}`}>Daily price (AUD $)</Label>
               <Input
                 id={`ev-price-${vehicle.id}`}
-                name="dailyPriceCents"
+                name="dailyPriceAud"
                 type="number"
                 min={0}
+                step="0.01"
                 required
-                defaultValue={vehicle.dailyPriceCents}
+                defaultValue={centsToAudInput(vehicle.dailyPriceCents)}
+                className="tabular-nums"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`ev-holiday-price-${vehicle.id}`}>Holiday price (AUD $, optional)</Label>
+              <Input
+                id={`ev-holiday-price-${vehicle.id}`}
+                name="holidayPriceAud"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Same as normal"
+                defaultValue={vehicle.holidayPriceCents === null ? undefined : centsToAudInput(vehicle.holidayPriceCents)}
                 className="tabular-nums"
               />
             </div>
