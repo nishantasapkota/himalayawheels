@@ -184,6 +184,47 @@ export const DRIVER_OPTION_LABELS: Record<DriverOption, string> = {
   self_drive: "Self-drive",
 };
 
+/** Whether a vehicle is hired with a driver, self-drive only, or lets the customer choose. */
+export const VEHICLE_DRIVER_MODES = ["with_driver", "self_drive", "both"] as const;
+export type VehicleDriverMode = (typeof VEHICLE_DRIVER_MODES)[number];
+
+export const VEHICLE_DRIVER_MODE_LABELS: Record<VehicleDriverMode, string> = {
+  with_driver: "Driver included",
+  self_drive: "Self-drive only",
+  both: "Driver or self-drive",
+};
+
+export const VEHICLE_DRIVER_MODE_ADMIN_LABELS: Record<VehicleDriverMode, string> = {
+  with_driver: "Driver included",
+  self_drive: "Self-drive only",
+  both: "Both (driver included or self-drive)",
+};
+
+export const VEHICLE_DRIVER_MODE_DETAILS: Record<VehicleDriverMode, string> = {
+  with_driver: "Licensed local driver included",
+  self_drive: "Self-drive only (drive yourself)",
+  both: "With driver or self-drive",
+};
+
+export function vehicleAllowsDriver(mode: VehicleDriverMode): boolean {
+  return mode === "with_driver" || mode === "both";
+}
+
+export function vehicleAllowsSelfDrive(mode: VehicleDriverMode): boolean {
+  return mode === "self_drive" || mode === "both";
+}
+
+export function defaultDriverOptionForVehicle(mode: VehicleDriverMode): DriverOption {
+  return mode === "self_drive" ? "self_drive" : "with_driver";
+}
+
+export function isDriverOptionAllowedForVehicle(
+  mode: VehicleDriverMode,
+  option: DriverOption,
+): boolean {
+  return option === "self_drive" ? vehicleAllowsSelfDrive(mode) : vehicleAllowsDriver(mode);
+}
+
 export const TRANSFER_DIRECTIONS = ["arrival", "departure", "round_trip"] as const;
 export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
 

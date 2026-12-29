@@ -171,7 +171,7 @@ export async function upsertVehicleAction(formData: FormData): Promise<ActionRes
       holidayPriceAud: formData.get("holidayPriceAud"),
       imageUrl: formData.get("imageUrl") || undefined,
       featuresText: formData.get("featuresText") || undefined,
-      allowSelfDrive: formData.get("allowSelfDrive") === "on",
+      driverMode: formData.get("driverMode") || "with_driver",
       isActive: formData.get("isActive") === "on",
       sortOrder: formData.get("sortOrder") || 0,
     });

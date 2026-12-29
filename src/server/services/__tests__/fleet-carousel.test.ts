@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  BOTH_CAROUSEL_PRICE_NOTE,
   CAROUSEL_FALLBACK_IMAGE,
   CAROUSEL_IMAGE_LIBRARY,
   DEFAULT_CAROUSEL_PRICE_NOTE,
   DEFAULT_CAROUSEL_SLIDES,
   MAX_CAROUSEL_SLIDES,
+  SELF_DRIVE_CAROUSEL_PRICE_NOTE,
   toFleetCarouselItem,
 } from "@/lib/fleet-carousel";
 import { adminCarouselSlideInputSchema } from "@/server/validators/admin";
@@ -77,6 +79,22 @@ describe("toFleetCarouselItem", () => {
     const item = toFleetCarouselItem(emptySlide, { ...vehicle, images: [] }, 0);
     expect(item.img).toBe(CAROUSEL_FALLBACK_IMAGE);
     expect(item.alt).toBe("Mountain 4WD Utility");
+  });
+
+  it("adapts default price note and booking link to the vehicle driverMode", () => {
+    const selfDrive = toFleetCarouselItem(
+      emptySlide,
+      { ...vehicle, driverMode: "self_drive" },
+      0,
+    );
+    expect(selfDrive.priceNote).toBe(SELF_DRIVE_CAROUSEL_PRICE_NOTE);
+    expect(selfDrive.bookHref).toBe(
+      "/book?service=vehicle_rental&vehicle=mountain-4wd-utility&driverOption=self_drive",
+    );
+
+    const both = toFleetCarouselItem(emptySlide, { ...vehicle, driverMode: "both" }, 0);
+    expect(both.priceNote).toBe(BOTH_CAROUSEL_PRICE_NOTE);
+    expect(both.bookHref).toBe("/book?service=vehicle_rental&vehicle=mountain-4wd-utility");
   });
 });
 

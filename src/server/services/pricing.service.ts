@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   getCityTransferRoute,
+  isDriverOptionAllowedForVehicle,
   PRICING_RULES_ENABLED,
   type DriverOption,
   type DrivingArea,
@@ -486,8 +487,12 @@ export async function quoteBookingFromDb(input: PricePreviewInput): Promise<Quot
     if (!vehicle) {
       throw new Error("Selected vehicle is not available.");
     }
-    if (input.driverOption === "self_drive" && !vehicle.allowSelfDrive) {
-      throw new Error(`Self-drive is not available for ${vehicle.name}.`);
+    if (!isDriverOptionAllowedForVehicle(vehicle.driverMode, input.driverOption)) {
+      throw new Error(
+        input.driverOption === "self_drive"
+          ? `Self-drive is not available for ${vehicle.name}.`
+          : `${vehicle.name} is available for self-drive only.`,
+      );
     }
 
     const snapshot = calculateRentalPrice({

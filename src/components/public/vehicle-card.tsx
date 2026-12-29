@@ -1,7 +1,7 @@
-import { ArrowUpRight, KeyRound } from "lucide-react";
+import { ArrowUpRight, KeyRound, UserCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
+import { VEHICLE_CATEGORY_LABELS, VEHICLE_DRIVER_MODE_LABELS } from "@/lib/constants";
 import { formatAud, formatSeatRange } from "@/lib/formatters";
 import type { VehicleRecord } from "@/server/services/catalog.service";
 
@@ -32,12 +32,17 @@ export function VehicleCard({ vehicle }: { vehicle: VehicleRecord }) {
           <span className="rounded-full border border-white/40 bg-white/88 px-3 py-1 text-[11px] font-semibold tracking-wide text-[#1f2b4d] backdrop-blur-md">
             {VEHICLE_CATEGORY_LABELS[vehicle.category]}
           </span>
-          {vehicle.allowSelfDrive ? (
+          {vehicle.driverMode === "with_driver" ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-sky-900 backdrop-blur-md">
+              <UserCheck className="h-3 w-3 text-sky-700" aria-hidden="true" />
+              {VEHICLE_DRIVER_MODE_LABELS.with_driver}
+            </span>
+          ) : (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-900 backdrop-blur-md">
               <KeyRound className="h-3 w-3 text-emerald-700" aria-hidden="true" />
-              Self-drive
+              {VEHICLE_DRIVER_MODE_LABELS[vehicle.driverMode]}
             </span>
-          ) : null}
+          )}
         </div>
       </Link>
 
@@ -74,12 +79,14 @@ export function VehicleCard({ vehicle }: { vehicle: VehicleRecord }) {
 
         <div className="mt-auto flex items-center justify-between border-t border-border/80 pt-4 text-xs">
           <span className="text-muted-foreground">
-            {vehicle.allowSelfDrive
-              ? "Enquiry only · Driver or self-drive"
-              : "Enquiry only · Driver included"}
+            Enquiry only · {VEHICLE_DRIVER_MODE_LABELS[vehicle.driverMode]}
           </span>
           <Link
-            href={`/book?service=rental&vehicle=${vehicle.slug}`}
+            href={
+              vehicle.driverMode === "self_drive"
+                ? `/book?service=rental&vehicle=${vehicle.slug}&driverOption=self_drive`
+                : `/book?service=rental&vehicle=${vehicle.slug}`
+            }
             className="inline-flex min-h-[36px] items-center gap-1 font-semibold text-[#3d8fce] transition-colors hover:text-[#1f2b4d]"
           >
             Enquire

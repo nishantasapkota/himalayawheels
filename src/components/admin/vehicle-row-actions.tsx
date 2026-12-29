@@ -15,9 +15,14 @@ import {
   TRANSMISSIONS,
   VEHICLE_CATEGORIES,
   VEHICLE_CATEGORY_LABELS,
+  VEHICLE_DRIVER_MODE_ADMIN_LABELS,
+  VEHICLE_DRIVER_MODE_DETAILS,
+  VEHICLE_DRIVER_MODE_LABELS,
+  VEHICLE_DRIVER_MODES,
   type FuelType,
   type Transmission,
   type VehicleCategory,
+  type VehicleDriverMode,
 } from "@/lib/constants";
 import { centsToAudInput, formatAud } from "@/lib/formatters";
 
@@ -36,10 +41,16 @@ export type AdminVehicleItem = {
   holidayPriceCents: number | null;
   imageUrl: string | null;
   features: string[];
-  allowSelfDrive: boolean;
+  driverMode: VehicleDriverMode;
   isActive: boolean;
   sortOrder: number;
 };
+
+function driverModeBadgeClass(mode: VehicleDriverMode): string {
+  if (mode === "self_drive") return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  if (mode === "both") return "border-sky-200 bg-sky-50 text-sky-800";
+  return "border-slate-200 bg-slate-50 text-slate-700";
+}
 
 export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
   const [mode, setMode] = useState<"closed" | "view" | "edit">("closed");
@@ -81,14 +92,9 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
             <Badge variant={vehicle.isActive ? "default" : "secondary"}>
               {vehicle.isActive ? "Active" : "Hidden"}
             </Badge>
-            {vehicle.allowSelfDrive ? (
-              <Badge
-                variant="outline"
-                className="border-emerald-200 bg-emerald-50 text-emerald-800"
-              >
-                Self-drive available
-              </Badge>
-            ) : null}
+            <Badge variant="outline" className={driverModeBadgeClass(vehicle.driverMode)}>
+              {VEHICLE_DRIVER_MODE_LABELS[vehicle.driverMode]}
+            </Badge>
             <span className="ml-auto font-semibold text-foreground tabular-nums">
               {formatAud(vehicle.dailyPriceCents)} / day
               {vehicle.holidayPriceCents !== null
@@ -123,9 +129,7 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
             <div className="col-span-2">
               <dt className="text-muted-foreground">Driving option</dt>
               <dd className="mt-0.5 font-medium text-foreground">
-                {vehicle.allowSelfDrive
-                  ? "With driver or self-drive"
-                  : "Licensed local driver included"}
+                {VEHICLE_DRIVER_MODE_DETAILS[vehicle.driverMode]}
               </dd>
             </div>
           </dl>
@@ -303,6 +307,21 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
               </select>
             </div>
             <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor={`ev-driver-mode-${vehicle.id}`}>Driving option</Label>
+              <select
+                id={`ev-driver-mode-${vehicle.id}`}
+                name="driverMode"
+                defaultValue={vehicle.driverMode}
+                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+              >
+                {VEHICLE_DRIVER_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {VEHICLE_DRIVER_MODE_ADMIN_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor={`ev-desc-${vehicle.id}`}>Description</Label>
               <textarea
                 id={`ev-desc-${vehicle.id}`}
@@ -331,15 +350,6 @@ export function VehicleRowActions({ vehicle }: { vehicle: AdminVehicleItem }) {
                 className="h-4 w-4 accent-primary"
               />
               Active in public catalog
-            </label>
-            <label className="flex items-center gap-2 text-sm sm:col-span-2">
-              <input
-                type="checkbox"
-                name="allowSelfDrive"
-                defaultChecked={vehicle.allowSelfDrive}
-                className="h-4 w-4 accent-primary"
-              />
-              Allow self-drive (customers can choose to drive themselves)
             </label>
           </div>
         </AdminActionForm>

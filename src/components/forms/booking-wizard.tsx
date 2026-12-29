@@ -65,13 +65,16 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   CITY_TRANSFER_ROUTES,
   CUSTOM_ADDRESS_OPTION,
+  defaultDriverOptionForVehicle,
   VEHICLE_CATEGORIES,
   VEHICLE_CATEGORY_LABELS,
+  VEHICLE_DRIVER_MODE_LABELS,
   type DriverOption,
   type DrivingArea,
   type TransferDirection,
   type TransmissionPreference,
   type VehicleCategory,
+  type VehicleDriverMode,
 } from "@/lib/constants";
 import {
   bookingFieldSchemas,
@@ -93,7 +96,7 @@ export type WizardVehicle = {
   seatsMax: number;
   bags: number;
   dailyPriceCents: number;
-  allowSelfDrive: boolean;
+  driverMode: VehicleDriverMode;
   imageUrl: string;
   imageAlt: string;
 };
@@ -604,13 +607,17 @@ function BookingWizardForm({
   );
   const [driverOption, setDriverOption] = useState<DriverOption>(() => {
     const initialVehicle = vehicles.find((v) => v.slug === initialRentalSlug);
-    return prefill.driverOption === "self_drive" && initialVehicle?.allowSelfDrive
-      ? "self_drive"
-      : "with_driver";
+    if (!initialVehicle) return "with_driver";
+    if (initialVehicle.driverMode === "both") {
+      return prefill.driverOption === "self_drive" ? "self_drive" : "with_driver";
+    }
+    return defaultDriverOptionForVehicle(initialVehicle.driverMode);
   });
-  const effectiveDriverOption: DriverOption = selectedRentalVehicle?.allowSelfDrive
-    ? driverOption
-    : "with_driver";
+  const effectiveDriverOption: DriverOption = !selectedRentalVehicle
+    ? "with_driver"
+    : selectedRentalVehicle.driverMode === "both"
+      ? driverOption
+      : defaultDriverOptionForVehicle(selectedRentalVehicle.driverMode);
   const [pickupLocation, setPickupLocation] = useState("Thamel, Kathmandu");
   const [dropoffLocation, setDropoffLocation] = useState("Thamel, Kathmandu");
   const [startDate, setStartDate] = useState(d.startDate || prefill.date || defaultFutureDate(3));
@@ -2107,9 +2114,11 @@ function BookingWizardForm({
                         Vehicle rental enquiry
                       </h2>
                       <p className="text-xs text-muted-foreground">
-                        {selectedRentalVehicle?.allowSelfDrive
+                        {selectedRentalVehicle?.driverMode === "both"
                           ? "Available with a licensed driver or self-drive. Confirmed by dispatch before any payment."
-                          : "Includes a licensed local driver. Confirmed by dispatch before any payment."}
+                          : selectedRentalVehicle?.driverMode === "self_drive"
+                            ? "Self-drive rental (drive yourself). Confirmed by dispatch before any payment."
+                            : "Includes a licensed local driver. Confirmed by dispatch before any payment."}
                       </p>
                     </div>
                   </div>
@@ -2121,7 +2130,7 @@ function BookingWizardForm({
                   />
 
                   <div className="sm:col-span-2">
-                    {selectedRentalVehicle?.allowSelfDrive ? (
+                    {selectedRentalVehicle?.driverMode === "both" ? (
                       <SegmentedControl<DriverOption>
                         label="Driving option"
                         value={effectiveDriverOption}
@@ -2139,6 +2148,11 @@ function BookingWizardForm({
                           },
                         ]}
                       />
+                    ) : selectedRentalVehicle?.driverMode === "self_drive" ? (
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                        <strong className="font-medium">Driving option:</strong> Self-drive only
+                        (drive yourself — a driver is not included with this vehicle).
+                      </div>
                     ) : (
                       <div className="rounded-xl border border-border/70 bg-secondary/40 px-3.5 py-2.5 text-xs text-muted-foreground">
                         <strong className="font-medium text-foreground">Driving option:</strong>{" "}
@@ -3263,11 +3277,16 @@ function VehiclePicker({
             <Briefcase className="h-3 w-3" aria-hidden="true" />
             {v.bags} bags
           </span>
-          {v.allowSelfDrive ? (
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-              Self-drive
-            </span>
-          ) : null}
+          <span
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+              v.driverMode === "with_driver"
+                ? "border-sky-200 bg-sky-50 text-sky-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800",
+            )}
+          >
+            {VEHICLE_DRIVER_MODE_LABELS[v.driverMode]}
+          </span>
         </>
       ),
       price: formatAud(v.dailyPriceCents),

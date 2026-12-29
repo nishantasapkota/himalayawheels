@@ -113,6 +113,13 @@
       "when": 1796730000000,
       "tag": "0015_holiday_pricing",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796740000000,
+      "tag": "0016_vehicle_driver_mode",
+      "breakpoints": true
     }
   ]
 }

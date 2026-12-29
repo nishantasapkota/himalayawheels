@@ -1,4 +1,8 @@
-import { VEHICLE_CATEGORY_LABELS, type VehicleCategory } from "./constants";
+import {
+  VEHICLE_CATEGORY_LABELS,
+  type VehicleCategory,
+  type VehicleDriverMode,
+} from "./constants";
 import { formatAud } from "./formatters";
 
 export type FleetCarouselItem = {
@@ -22,6 +26,8 @@ export type FleetCarouselItem = {
 export type CarouselImage = { url: string; alt: string };
 
 export const DEFAULT_CAROUSEL_PRICE_NOTE = "Driver, A/C & Nepal Time dispatch";
+export const SELF_DRIVE_CAROUSEL_PRICE_NOTE = "Self-drive, A/C & Nepal Time dispatch";
+export const BOTH_CAROUSEL_PRICE_NOTE = "Driver or self-drive · Nepal Time dispatch";
 
 /** Most slides the homepage carousel holds, published or hidden. */
 export const MAX_CAROUSEL_SLIDES = 5;
@@ -120,6 +126,7 @@ export type CarouselVehicleSource = {
   seatsMin: number;
   seatsMax: number;
   dailyPriceCents: number;
+  driverMode?: VehicleDriverMode;
   images: CarouselImage[];
   features: string[];
 };
@@ -142,6 +149,17 @@ export function toFleetCarouselItem(
   const img = slide.image?.url || vehicleImage?.url || CAROUSEL_FALLBACK_IMAGE;
   const alt = (slide.image ? slide.image.alt : vehicleImage?.alt)?.trim() || vehicle.name;
 
+  const defaultPriceNote =
+    vehicle.driverMode === "self_drive"
+      ? SELF_DRIVE_CAROUSEL_PRICE_NOTE
+      : vehicle.driverMode === "both"
+        ? BOTH_CAROUSEL_PRICE_NOTE
+        : DEFAULT_CAROUSEL_PRICE_NOTE;
+  const bookHref =
+    vehicle.driverMode === "self_drive"
+      ? `/book?service=vehicle_rental&vehicle=${encodeURIComponent(vehicle.slug)}&driverOption=self_drive`
+      : `/book?service=vehicle_rental&vehicle=${encodeURIComponent(vehicle.slug)}`;
+
   return {
     key: slide.id,
     index: String(position + 1).padStart(2, "0"),
@@ -150,9 +168,9 @@ export function toFleetCarouselItem(
     specs: `${VEHICLE_CATEGORY_LABELS[vehicle.category]} · ${formatSeats(vehicle.seatsMin, vehicle.seatsMax)}`,
     detail: slide.description || vehicle.description || "",
     price: `From ${formatAud(vehicle.dailyPriceCents)} / day`,
-    priceNote: slide.priceNote || DEFAULT_CAROUSEL_PRICE_NOTE,
+    priceNote: slide.priceNote || defaultPriceNote,
     href: `/vehicles/${vehicle.slug}`,
-    bookHref: `/book?service=vehicle_rental&vehicle=${encodeURIComponent(vehicle.slug)}`,
+    bookHref,
     bookLabel: "Book this vehicle",
     moreLabel: "View details",
     img,

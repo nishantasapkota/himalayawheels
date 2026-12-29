@@ -3,7 +3,13 @@ import {
   NEPAL_LOCATION_PRESETS,
   resolveLocationSelectState,
 } from "@/components/forms/location-select";
-import { CUSTOM_ADDRESS_OPTION } from "@/lib/constants";
+import {
+  CUSTOM_ADDRESS_OPTION,
+  defaultDriverOptionForVehicle,
+  isDriverOptionAllowedForVehicle,
+  vehicleAllowsDriver,
+  vehicleAllowsSelfDrive,
+} from "@/lib/constants";
 import { toNepalDateString } from "@/lib/nepal-time";
 import {
   adminInquiryFilterSchema,
@@ -371,7 +377,7 @@ describe("booking & inquiry rules", () => {
     expect(backToPreset.selectValue).toBe("Thamel, Kathmandu");
   });
 
-  it("supports allowSelfDrive on admin vehicle input and catalog filter, and driverOption on rental inquiries", () => {
+  it("supports driverMode (with_driver, self_drive, both) on admin vehicles, catalog filters, and rental inquiries", () => {
     const baseVehicle = {
       slug: "self-drive-jimny",
       name: "Suzuki Jimny 4WD",
@@ -384,18 +390,53 @@ describe("booking & inquiry rules", () => {
       dailyPriceAud: 110,
     };
     const defaultVeh = adminVehicleInputSchema.parse(baseVehicle);
-    expect(defaultVeh.allowSelfDrive).toBe(false);
+    expect(defaultVeh.driverMode).toBe("with_driver");
 
-    const selfDriveVeh = adminVehicleInputSchema.parse({
+    const selfDriveOnlyVeh = adminVehicleInputSchema.parse({
       ...baseVehicle,
-      allowSelfDrive: true,
+      driverMode: "self_drive",
     });
-    expect(selfDriveVeh.allowSelfDrive).toBe(true);
+    expect(selfDriveOnlyVeh.driverMode).toBe("self_drive");
 
-    const filterSelfDrive = vehicleFilterSchema.parse({ selfDrive: "true" });
-    expect(filterSelfDrive.selfDrive).toBe(true);
-    const filterEmpty = vehicleFilterSchema.parse({ selfDrive: "" });
-    expect(filterEmpty.selfDrive).toBeUndefined();
+    const bothVeh = adminVehicleInputSchema.parse({
+      ...baseVehicle,
+      driverMode: "both",
+    });
+    expect(bothVeh.driverMode).toBe("both");
+
+    expect(
+      adminVehicleInputSchema.safeParse({
+        ...baseVehicle,
+        driverMode: "chauffeur",
+      }).success,
+    ).toBe(false);
+
+    // Helper rules across all 3 vehicle driver modes
+    expect(vehicleAllowsDriver("with_driver")).toBe(true);
+    expect(vehicleAllowsSelfDrive("with_driver")).toBe(false);
+    expect(isDriverOptionAllowedForVehicle("with_driver", "with_driver")).toBe(true);
+    expect(isDriverOptionAllowedForVehicle("with_driver", "self_drive")).toBe(false);
+    expect(defaultDriverOptionForVehicle("with_driver")).toBe("with_driver");
+
+    expect(vehicleAllowsDriver("self_drive")).toBe(false);
+    expect(vehicleAllowsSelfDrive("self_drive")).toBe(true);
+    expect(isDriverOptionAllowedForVehicle("self_drive", "with_driver")).toBe(false);
+    expect(isDriverOptionAllowedForVehicle("self_drive", "self_drive")).toBe(true);
+    expect(defaultDriverOptionForVehicle("self_drive")).toBe("self_drive");
+
+    expect(vehicleAllowsDriver("both")).toBe(true);
+    expect(vehicleAllowsSelfDrive("both")).toBe(true);
+    expect(isDriverOptionAllowedForVehicle("both", "with_driver")).toBe(true);
+    expect(isDriverOptionAllowedForVehicle("both", "self_drive")).toBe(true);
+    expect(defaultDriverOptionForVehicle("both")).toBe("with_driver");
+
+    // Catalog filter accepts driverMode and legacy selfDrive flag
+    expect(vehicleFilterSchema.parse({ driverMode: "self_drive" }).driverMode).toBe("self_drive");
+    expect(vehicleFilterSchema.parse({ driverMode: "with_driver" }).driverMode).toBe("with_driver");
+    expect(vehicleFilterSchema.parse({ driverMode: "both" }).driverMode).toBe("both");
+    expect(vehicleFilterSchema.parse({ driverMode: "" }).driverMode).toBeUndefined();
+    expect(vehicleFilterSchema.parse({ selfDrive: "true" }).selfDrive).toBe(true);
+    expect(vehicleFilterSchema.parse({ selfDrive: "" }).selfDrive).toBeUndefined();
 
     const rentalDefault = vehicleRentalInquirySchema.parse({
       vehicleSlug: "self-drive-jimny",

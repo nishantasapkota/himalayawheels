@@ -43,7 +43,7 @@ async function getCachedAllVehicles(): Promise<ExplorerVehicle[]> {
       transmission: v.transmission,
       fuelType: v.fuelType,
       dailyPriceCents: v.dailyPriceCents,
-      allowSelfDrive: v.allowSelfDrive,
+      driverMode: v.driverMode,
       coverUrl: cover.url,
       coverAlt: cover.alt,
     };

@@ -36,6 +36,7 @@ const vehicleColumns = {
   transmission: schema.vehicle.transmission,
   fuelType: schema.vehicle.fuelType,
   dailyPriceCents: schema.vehicle.dailyPriceCents,
+  driverMode: schema.vehicle.driverMode,
   images: schema.vehicle.images,
   features: schema.vehicle.features,
   isActive: schema.vehicle.isActive,
