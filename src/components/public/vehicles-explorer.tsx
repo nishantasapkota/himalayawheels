@@ -16,7 +16,14 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { VEHICLE_CATEGORY_LABELS, type VehicleCategory } from "@/lib/constants";
+import {
+  VEHICLE_CATEGORY_LABELS,
+  VEHICLE_DRIVER_MODE_LABELS,
+  vehicleAllowsDriver,
+  vehicleAllowsSelfDrive,
+  type VehicleCategory,
+  type VehicleDriverMode,
+} from "@/lib/constants";
 import { formatAud, formatSeatRange } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +39,7 @@ export type ExplorerVehicle = {
   transmission: "automatic" | "manual" | "both";
   fuelType: string;
   dailyPriceCents: number;
-  allowSelfDrive: boolean;
+  driverMode: VehicleDriverMode;
   coverUrl: string;
   coverAlt: string;
 };
@@ -67,8 +74,8 @@ export function VehiclesExplorer({
     let selfDrive = 0;
     let withDriver = 0;
     for (const v of vehicles) {
-      if (v.allowSelfDrive) selfDrive += 1;
-      else withDriver += 1;
+      if (vehicleAllowsSelfDrive(v.driverMode)) selfDrive += 1;
+      if (vehicleAllowsDriver(v.driverMode)) withDriver += 1;
     }
     return {
       all: vehicles.length,
@@ -80,15 +87,21 @@ export function VehiclesExplorer({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = vehicles.filter((v) => {
-      if (driverMode === "self_drive" && !v.allowSelfDrive) return false;
-      if (driverMode === "with_driver" && v.allowSelfDrive) return false;
+      if (driverMode === "self_drive" && !vehicleAllowsSelfDrive(v.driverMode)) return false;
+      if (driverMode === "with_driver" && !vehicleAllowsDriver(v.driverMode)) return false;
       if (category && v.category !== category) return false;
       if (transmission !== "any" && v.transmission !== "both" && v.transmission !== transmission)
         return false;
       if (minSeats > 0 && v.seatsMax < minSeats) return false;
       if (q) {
+        const driverKeywords =
+          v.driverMode === "self_drive"
+            ? "self drive self-drive no driver"
+            : v.driverMode === "both"
+              ? "self drive self-drive with driver driver included both"
+              : "with driver driver included chauffeur";
         const hay =
-          `${v.name} ${v.description ?? ""} ${VEHICLE_CATEGORY_LABELS[v.category]} ${v.fuelType} ${v.transmission} ${v.allowSelfDrive ? "self drive" : "with driver"}`.toLowerCase();
+          `${v.name} ${v.description ?? ""} ${VEHICLE_CATEGORY_LABELS[v.category]} ${v.fuelType} ${v.transmission} ${driverKeywords}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -375,7 +388,6 @@ export function VehiclesExplorer({
               <strong className="font-semibold text-[#0b1526]">{filtered.length}</strong> of{" "}
               <span className="font-medium text-[#0b1526]">{vehicles.length}</span>{" "}
               {vehicles.length === 1 ? "vehicle" : "vehicles"}
-              {driverMode === "with_driver" ? " (driver included · self-drive also has driver option)" : ""}
             </p>
 
             {activeFilterChips.map((chip) => (
@@ -414,8 +426,10 @@ export function VehiclesExplorer({
             <p className="font-display text-2xl text-[#0b1526]">No vehicles match those filters</p>
             <p className="mx-auto mt-2 max-w-md text-sm text-[#475569]">
               {driverMode === "self_drive" && modeCounts.self_drive === 0
-                ? "Self-drive is not enabled on any vehicles yet. Switch to All vehicles to browse our chauffeur-driven fleet."
-                : "Try clearing one of your active filters or view the entire Nepal fleet."}
+                ? "Self-drive is not enabled on any vehicles yet. Switch to All vehicles to browse our fleet."
+                : driverMode === "with_driver" && modeCounts.with_driver === 0
+                  ? "No chauffeur-driven vehicles are listed right now. Switch to All vehicles to browse our fleet."
+                  : "Try clearing one of your active filters or view the entire Nepal fleet."}
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <button
@@ -461,12 +475,17 @@ export function VehiclesExplorer({
                     <span className="rounded-full border border-white/30 bg-white/88 px-3 py-1 text-[11px] font-semibold tracking-wide text-[#0b1526] backdrop-blur-md">
                       {VEHICLE_CATEGORY_LABELS[vehicle.category]}
                     </span>
-                    {vehicle.allowSelfDrive ? (
+                    {vehicle.driverMode === "with_driver" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-sky-900 backdrop-blur-md">
+                        <UserCheck className="h-3 w-3 text-sky-700" aria-hidden="true" />
+                        {VEHICLE_DRIVER_MODE_LABELS.with_driver}
+                      </span>
+                    ) : (
                       <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald-900 backdrop-blur-md">
                         <KeyRound className="h-3 w-3 text-emerald-700" aria-hidden="true" />
-                        Self-drive
+                        {VEHICLE_DRIVER_MODE_LABELS[vehicle.driverMode]}
                       </span>
-                    ) : null}
+                    )}
                   </div>
                 </Link>
 
@@ -513,7 +532,8 @@ export function VehiclesExplorer({
                     </Link>
                     <Link
                       href={
-                        vehicle.allowSelfDrive && driverMode === "self_drive"
+                        vehicle.driverMode === "self_drive" ||
+                        (vehicle.driverMode === "both" && driverMode === "self_drive")
                           ? `/book?service=rental&vehicle=${vehicle.slug}&driverOption=self_drive`
                           : `/book?service=rental&vehicle=${vehicle.slug}`
                       }

@@ -24,6 +24,7 @@ import type {
   ServiceType,
   UserRole,
   VehicleCategory,
+  VehicleDriverMode,
 } from "@/lib/constants";
 import { formatAud } from "@/lib/formatters";
 import { parseNepalDateTime, toNepalDateString } from "@/lib/nepal-time";
@@ -539,7 +540,7 @@ export async function adminUpsertVehicle(
         holidayPriceCents: input.holidayPriceCents,
         ...(images.length > 0 ? { images } : {}),
         features,
-        allowSelfDrive: input.allowSelfDrive,
+        driverMode: input.driverMode,
         isActive: input.isActive,
         sortOrder: input.sortOrder,
       })
@@ -554,7 +555,7 @@ export async function adminUpsertVehicle(
         slug: input.slug,
         dailyPriceCents: input.dailyPriceCents,
         holidayPriceCents: input.holidayPriceCents,
-        allowSelfDrive: input.allowSelfDrive,
+        driverMode: input.driverMode,
         isActive: input.isActive,
       },
     });
@@ -585,7 +586,7 @@ export async function adminUpsertVehicle(
               },
             ],
       features,
-      allowSelfDrive: input.allowSelfDrive,
+      driverMode: input.driverMode,
       isActive: input.isActive,
       sortOrder: input.sortOrder,
     })
@@ -600,6 +601,7 @@ export async function adminUpsertVehicle(
       slug: input.slug,
       dailyPriceCents: input.dailyPriceCents,
       holidayPriceCents: input.holidayPriceCents,
+      driverMode: input.driverMode,
     },
   });
 }
@@ -2060,6 +2062,7 @@ export async function listAdminBookingsPaginated(
 export async function listAdminVehiclesPaginated(
   filters: {
     category?: VehicleCategory;
+    driverMode?: VehicleDriverMode;
     active?: "all" | "active" | "hidden";
     q?: string;
     page?: number;
@@ -2070,6 +2073,8 @@ export async function listAdminVehiclesPaginated(
   const conditions: SQL[] = [];
   if (filters.category)
     conditions.push(eq(schema.vehicle.category, filters.category));
+  if (filters.driverMode)
+    conditions.push(eq(schema.vehicle.driverMode, filters.driverMode));
   if (filters.active === "active")
     conditions.push(eq(schema.vehicle.isActive, true));
   if (filters.active === "hidden")

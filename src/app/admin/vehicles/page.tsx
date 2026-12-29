@@ -26,7 +26,11 @@ import {
   TRANSMISSIONS,
   VEHICLE_CATEGORIES,
   VEHICLE_CATEGORY_LABELS,
+  VEHICLE_DRIVER_MODE_ADMIN_LABELS,
+  VEHICLE_DRIVER_MODE_LABELS,
+  VEHICLE_DRIVER_MODES,
   type VehicleCategory,
+  type VehicleDriverMode,
 } from "@/lib/constants";
 import { formatAud } from "@/lib/formatters";
 import { requirePageRole } from "@/server/auth/session";
@@ -41,16 +45,24 @@ function str(v: string | string[] | undefined): string | undefined {
 function buildHref(params: {
   q?: string;
   category?: VehicleCategory;
+  driverMode?: VehicleDriverMode;
   active?: "all" | "active" | "hidden";
   page?: number;
 }) {
   const sp = new URLSearchParams();
   if (params.q) sp.set("q", params.q);
   if (params.category) sp.set("category", params.category);
+  if (params.driverMode) sp.set("driverMode", params.driverMode);
   if (params.active && params.active !== "all") sp.set("active", params.active);
   if (params.page && params.page > 1) sp.set("page", String(params.page));
   const qs = sp.toString();
   return qs ? `/admin/vehicles?${qs}` : "/admin/vehicles";
+}
+
+function driverModeBadgeClass(mode: VehicleDriverMode): string {
+  if (mode === "self_drive") return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  if (mode === "both") return "border-sky-200 bg-sky-50 text-sky-800";
+  return "border-slate-200 bg-slate-50 text-slate-700";
 }
 
 async function VehiclesAdminContent({ searchParams }: { searchParams: SearchParams }) {
@@ -60,19 +72,30 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
   const category = VEHICLE_CATEGORIES.includes(rawCategory as VehicleCategory)
     ? (rawCategory as VehicleCategory)
     : undefined;
+  const rawDriverMode = str(raw.driverMode);
+  const driverMode = VEHICLE_DRIVER_MODES.includes(rawDriverMode as VehicleDriverMode)
+    ? (rawDriverMode as VehicleDriverMode)
+    : undefined;
   const rawActive = str(raw.active);
   const active: "all" | "active" | "hidden" =
     rawActive === "active" || rawActive === "hidden" ? rawActive : "all";
   const page = Math.max(1, Number.parseInt(str(raw.page) ?? "1", 10) || 1);
 
-  const result = await listAdminVehiclesPaginated({ q, category, active, page, pageSize: 20 });
+  const result = await listAdminVehiclesPaginated({
+    q,
+    category,
+    driverMode,
+    active,
+    page,
+    pageSize: 20,
+  });
 
   return (
     <div className="space-y-6">
       <AdminPageHeader
         eyebrow="Catalog"
         title="Fleet Management"
-        description="Each row represents one physical bookable vehicle (with driver, or optional self-drive). All changes are logged in the audit trail."
+        description="Each row represents one bookable vehicle (driver included, self-drive only, or both). All changes are logged in the audit trail."
         actions={
           <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-black/[0.06] tabular-nums">
             <strong className="font-semibold text-foreground">{result.totalCount}</strong> vehicles
@@ -215,6 +238,21 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                 ))}
               </select>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="v-driver-mode">Driving option</Label>
+              <select
+                id="v-driver-mode"
+                name="driverMode"
+                defaultValue="with_driver"
+                className={`${ADMIN_SELECT_CLASS} w-full`}
+              >
+                {VEHICLE_DRIVER_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {VEHICLE_DRIVER_MODE_ADMIN_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
               <Label htmlFor="v-desc">Description</Label>
               <input
@@ -236,14 +274,6 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                   className="h-4 w-4 accent-primary"
                 />
                 Active in public catalog
-              </label>
-              <label className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  name="allowSelfDrive"
-                  className="h-4 w-4 accent-primary"
-                />
-                Allow self-drive (customers can choose to drive themselves)
               </label>
             </div>
           </div>
@@ -271,6 +301,19 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
           ))}
         </select>
         <select
+          name="driverMode"
+          aria-label="Filter by driving option"
+          defaultValue={driverMode ?? ""}
+          className={ADMIN_SELECT_CLASS}
+        >
+          <option value="">All driving options</option>
+          {VEHICLE_DRIVER_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {VEHICLE_DRIVER_MODE_ADMIN_LABELS[mode]}
+            </option>
+          ))}
+        </select>
+        <select
           name="active"
           aria-label="Filter by visibility"
           defaultValue={active}
@@ -283,7 +326,7 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
         <Button type="submit" size="sm" className={`h-9 px-4 shadow-xs ${ADMIN_BUTTON_TACTILE_CLASS}`}>
           Filter
         </Button>
-        {q || category || active !== "all" ? (
+        {q || category || driverMode || active !== "all" ? (
           <Button
             asChild
             size="sm"
@@ -334,14 +377,9 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                       <Badge variant={v.isActive ? "default" : "secondary"}>
                         {v.isActive ? "Active" : "Hidden"}
                       </Badge>
-                      {v.allowSelfDrive ? (
-                        <Badge
-                          variant="outline"
-                          className="border-emerald-200 bg-emerald-50 text-emerald-800"
-                        >
-                          Self-drive
-                        </Badge>
-                      ) : null}
+                      <Badge variant="outline" className={driverModeBadgeClass(v.driverMode)}>
+                        {VEHICLE_DRIVER_MODE_LABELS[v.driverMode]}
+                      </Badge>
                     </div>
                   </td>
                   <td className="px-5 py-3.5 text-right">
@@ -361,7 +399,7 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
                         holidayPriceCents: v.holidayPriceCents,
                         imageUrl: v.images[0]?.url ?? null,
                         features: v.features,
-                        allowSelfDrive: v.allowSelfDrive,
+                        driverMode: v.driverMode,
                         isActive: v.isActive,
                         sortOrder: v.sortOrder,
                       }}
@@ -386,11 +424,13 @@ async function VehiclesAdminContent({ searchParams }: { searchParams: SearchPara
           pageSize={result.pageSize}
           totalPages={result.totalPages}
           prevHref={
-            result.page > 1 ? buildHref({ q, category, active, page: result.page - 1 }) : null
+            result.page > 1
+              ? buildHref({ q, category, driverMode, active, page: result.page - 1 })
+              : null
           }
           nextHref={
             result.page < result.totalPages
-              ? buildHref({ q, category, active, page: result.page + 1 })
+              ? buildHref({ q, category, driverMode, active, page: result.page + 1 })
               : null
           }
           itemLabel="vehicles"

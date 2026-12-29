@@ -12,6 +12,7 @@ import {
   TRANSMISSIONS,
   USER_ROLES,
   VEHICLE_CATEGORIES,
+  VEHICLE_DRIVER_MODES,
 } from "@/lib/constants";
 import { COUPON_CODE_PATTERN, COUPON_TARGETS, normalizeCouponCode } from "@/lib/coupons";
 import { HOLIDAY_KINDS } from "@/lib/holidays";
@@ -111,7 +112,7 @@ export const adminVehicleInputSchema = z
     holidayPriceAud: optionalAudPrice(100_000),
     imageUrl: z.string().trim().max(300).optional(),
     featuresText: z.string().trim().max(1000).optional(),
-    allowSelfDrive: z.boolean().default(false),
+    driverMode: z.enum(VEHICLE_DRIVER_MODES).default("with_driver"),
     isActive: z.boolean().default(true),
     sortOrder: z.coerce.number().int().min(0).max(999).default(0),
   })

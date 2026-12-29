@@ -1,6 +1,10 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { DRIVER_OPTION_LABELS, VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
+import {
+  DRIVER_OPTION_LABELS,
+  isDriverOptionAllowedForVehicle,
+  VEHICLE_CATEGORY_LABELS,
+} from "@/lib/constants";
 import { formatAud } from "@/lib/formatters";
 import { env } from "@/config/env";
 import { db, schema } from "@/server/db";
@@ -154,7 +158,7 @@ export async function createVehicleRentalInquiry(
       name: schema.vehicle.name,
       category: schema.vehicle.category,
       seatsMax: schema.vehicle.seatsMax,
-      allowSelfDrive: schema.vehicle.allowSelfDrive,
+      driverMode: schema.vehicle.driverMode,
     })
     .from(schema.vehicle)
     .where(and(eq(schema.vehicle.slug, input.vehicleSlug), eq(schema.vehicle.isActive, true)))
@@ -167,12 +171,20 @@ export async function createVehicleRentalInquiry(
     };
   }
 
-  if (input.driverOption === "self_drive" && (!vehicle || !vehicle.allowSelfDrive)) {
+  if (vehicle && !isDriverOptionAllowedForVehicle(vehicle.driverMode, input.driverOption)) {
     return {
       ok: false,
-      error: vehicle
-        ? `Self-drive is not available for ${vehicle.name}. Please choose with driver.`
-        : "Self-drive is only available for eligible vehicles.",
+      error:
+        input.driverOption === "self_drive"
+          ? `Self-drive is not available for ${vehicle.name}. Please choose with driver.`
+          : `${vehicle.name} is available for self-drive only.`,
+    };
+  }
+
+  if (!vehicle && input.driverOption === "self_drive") {
+    return {
+      ok: false,
+      error: "Self-drive is only available for eligible vehicles.",
     };
   }
 

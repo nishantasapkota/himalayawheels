@@ -12,10 +12,11 @@ import {
 } from "drizzle-orm/pg-core";
 import { audOnly, createdAt, currencyColumn, type StoredImage, updatedAt } from "./_shared";
 import { fuelTypeEnum, transmissionEnum, vehicleCategoryEnum } from "./enums";
+import type { VehicleDriverMode } from "../../../lib/constants";
 
 /**
- * A bookable vehicle (always supplied with a driver). Bookings may overlap on the same
- * row: extra vehicles of the same class are sourced from partner rental services.
+ * A bookable vehicle (driver included, self-drive only, or both). Bookings may overlap on the
+ * same row: extra vehicles of the same class are sourced from partner rental services.
  */
 export const vehicle = pgTable(
   "vehicle",
@@ -30,14 +31,14 @@ export const vehicle = pgTable(
     bags: integer("bags").notNull(),
     transmission: transmissionEnum("transmission").notNull(),
     fuelType: fuelTypeEnum("fuel_type").notNull(),
-    /** Price per 24-hour rental block, driver included. */
+    /** Price per 24-hour rental block. */
     dailyPriceCents: integer("daily_price_cents").notNull(),
     /** Daily price on dates in the `holiday` table. Null means the normal price. */
     holidayPriceCents: integer("holiday_price_cents"),
     currency: currencyColumn(),
     images: jsonb("images").$type<StoredImage[]>().notNull().default([]),
     features: text("features").array().notNull().default(sql`'{}'::text[]`),
-    allowSelfDrive: boolean("allow_self_drive").notNull().default(false),
+    driverMode: text("driver_mode").$type<VehicleDriverMode>().notNull().default("with_driver"),
     isActive: boolean("is_active").notNull().default(true),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: createdAt(),
@@ -52,6 +53,7 @@ export const vehicle = pgTable(
     check("vehicle_bags_non_negative", sql`${t.bags} >= 0`),
     check("vehicle_price_non_negative", sql`${t.dailyPriceCents} >= 0`),
     check("vehicle_holiday_price_non_negative", sql`${t.holidayPriceCents} >= 0`),
+    check("vehicle_driver_mode_valid", sql`${t.driverMode} IN ('with_driver', 'self_drive', 'both')`),
     check("vehicle_currency_aud", audOnly),
   ],
 );

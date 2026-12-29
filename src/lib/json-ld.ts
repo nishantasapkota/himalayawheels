@@ -1,4 +1,4 @@
-import { CURRENCY } from "./constants";
+import { CURRENCY, type VehicleDriverMode } from "./constants";
 
 export type JsonLdObject = Record<string, unknown>;
 
@@ -37,14 +37,27 @@ export function buildVehicleProductJsonLd(input: {
   description: string | null;
   imageUrl?: string;
   dailyPriceCents: number;
+  driverMode?: VehicleDriverMode;
 }): JsonLdObject {
+  const mode = input.driverMode ?? "with_driver";
+  const nameSuffix =
+    mode === "self_drive"
+      ? " (Self-Drive)"
+      : mode === "both"
+        ? " (Driver or Self-Drive)"
+        : " (With Driver)";
+  const fallbackDescription =
+    mode === "self_drive"
+      ? `Private self-drive ${input.name} available for hire across Nepal.`
+      : mode === "both"
+        ? `Private ${input.name} available with driver or self-drive across Nepal.`
+        : `Private chauffeur-driven ${input.name} available for hire across Nepal.`;
+
   return {
     "@context": "https://schema.org",
     "@type": "Product",
-    name: `${input.name} (With Driver)`,
-    description:
-      input.description ??
-      `Private chauffeur-driven ${input.name} available for hire across Nepal.`,
+    name: `${input.name}${nameSuffix}`,
+    description: input.description ?? fallbackDescription,
     url: `${input.appUrl}/vehicles/${input.slug}`,
     ...(input.imageUrl ? { image: `${input.appUrl}${input.imageUrl}` } : {}),
     brand: {

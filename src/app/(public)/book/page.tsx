@@ -40,7 +40,7 @@ async function getCachedWizardCatalog() {
         seatsMax: v.seatsMax,
         bags: v.bags,
         dailyPriceCents: v.dailyPriceCents,
-        allowSelfDrive: v.allowSelfDrive,
+        driverMode: v.driverMode,
         imageUrl: cover.url,
         imageAlt: cover.alt,
       };

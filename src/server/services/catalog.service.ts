@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, ilike, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import type { TourFilterInput, VehicleFilterInput } from "@/server/validators/catalog";
 
@@ -39,8 +39,14 @@ export async function listVehicles(filters?: Partial<VehicleFilterInput>): Promi
     conditions.push(gte(schema.vehicle.seatsMax, filters.passengers));
   }
 
-  if (filters?.selfDrive) {
-    conditions.push(eq(schema.vehicle.allowSelfDrive, true));
+  if (filters?.driverMode === "self_drive") {
+    conditions.push(inArray(schema.vehicle.driverMode, ["self_drive", "both"]));
+  } else if (filters?.driverMode === "with_driver") {
+    conditions.push(inArray(schema.vehicle.driverMode, ["with_driver", "both"]));
+  } else if (filters?.driverMode === "both") {
+    conditions.push(eq(schema.vehicle.driverMode, "both"));
+  } else if (filters?.selfDrive) {
+    conditions.push(inArray(schema.vehicle.driverMode, ["self_drive", "both"]));
   }
 
   if (filters?.q) {

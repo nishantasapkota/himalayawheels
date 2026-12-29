@@ -8,7 +8,11 @@ import { JsonLdScript } from "@/components/public/json-ld-script";
 import { VehicleCard } from "@/components/public/vehicle-card";
 import { Button } from "@/components/ui/button";
 import { publicEnv } from "@/config/public-env";
-import { VEHICLE_CATEGORY_LABELS } from "@/lib/constants";
+import {
+  VEHICLE_CATEGORY_LABELS,
+  VEHICLE_DRIVER_MODE_DETAILS,
+  VEHICLE_DRIVER_MODE_LABELS,
+} from "@/lib/constants";
 import { formatAud, formatSeatRange } from "@/lib/formatters";
 import { buildVehicleProductJsonLd } from "@/lib/json-ld";
 import { getVehicleBySlug, listVehicles } from "@/server/services/catalog.service";
@@ -50,11 +54,22 @@ export async function generateMetadata({
   const { vehicle } = await getCachedVehicleDetail(parsed.data);
   if (!vehicle) return { title: "Vehicle Not Found" };
 
+  const titleSuffix =
+    vehicle.driverMode === "self_drive"
+      ? "Self-Drive Hire in Nepal"
+      : vehicle.driverMode === "both"
+        ? "Driver or Self-Drive Hire in Nepal"
+        : "Hire With Driver in Nepal";
+  const fallbackDesc =
+    vehicle.driverMode === "self_drive"
+      ? `Book a self-drive ${vehicle.name} in Nepal from ${formatAud(vehicle.dailyPriceCents)} per day.`
+      : vehicle.driverMode === "both"
+        ? `Book a private ${vehicle.name} (with driver or self-drive) in Nepal from ${formatAud(vehicle.dailyPriceCents)} per day.`
+        : `Book a private ${vehicle.name} with driver in Nepal from ${formatAud(vehicle.dailyPriceCents)} per day.`;
+
   return {
-    title: `${vehicle.name} — Hire With Driver in Nepal`,
-    description:
-      vehicle.description ??
-      `Book a private ${vehicle.name} with driver in Nepal from ${formatAud(vehicle.dailyPriceCents)} per day.`,
+    title: `${vehicle.name} — ${titleSuffix}`,
+    description: vehicle.description ?? fallbackDesc,
   };
 }
 
@@ -86,6 +101,7 @@ export default async function VehicleDetailPage({
     description: vehicle.description,
     imageUrl: cover.url,
     dailyPriceCents: vehicle.dailyPriceCents,
+    driverMode: vehicle.driverMode,
   });
 
   const specs = [
@@ -174,7 +190,7 @@ export default async function VehicleDetailPage({
           <div className="sticky top-28 rounded-[26px] bg-white/88 p-7 ring-1 ring-black/[0.08] shadow-[0_18px_48px_rgb(11,21,38,0.06)] backdrop-blur-xl sm:p-8">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
               {VEHICLE_CATEGORY_LABELS[vehicle.category]} ·{" "}
-              {vehicle.allowSelfDrive ? "Driver or Self-Drive" : "Driver Included"}
+              {VEHICLE_DRIVER_MODE_LABELS[vehicle.driverMode]}
             </p>
 
             <h1 className="mt-2 font-display text-3xl font-normal leading-[1.1] tracking-[-0.02em] text-[#1f2b4d] sm:text-4xl">
@@ -200,9 +216,7 @@ export default async function VehicleDetailPage({
               <div className="flex items-center justify-between py-3">
                 <dt className="text-muted-foreground">Driving option</dt>
                 <dd className="font-medium text-foreground">
-                  {vehicle.allowSelfDrive
-                    ? "With driver or self-drive"
-                    : "Licensed local driver included"}
+                  {VEHICLE_DRIVER_MODE_DETAILS[vehicle.driverMode]}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-3">
@@ -231,7 +245,13 @@ export default async function VehicleDetailPage({
                 size="lg"
                 className="h-12 w-full rounded-full bg-[#3d8fce] text-sm font-semibold hover:bg-[#337db8] active:scale-[0.98]"
               >
-                <Link href={`/book?service=rental&vehicle=${vehicle.slug}`}>
+                <Link
+                  href={
+                    vehicle.driverMode === "self_drive"
+                      ? `/book?service=rental&vehicle=${vehicle.slug}&driverOption=self_drive`
+                      : `/book?service=rental&vehicle=${vehicle.slug}`
+                  }
+                >
                   Enquire About {vehicle.name}
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
